@@ -1,0 +1,40 @@
+# How qits-deployments deploys this repository (qits-3256 D10). It reads this file from the git
+# host at the built sha, so the answer travels with the commit.
+#
+# The application is qits-dns (image qits/qits-dns-service, databases qits_dns and
+# qits_dns_eventstream, idp client <env>-qits-dns).
+application: qits-dns
+
+host: dns
+
+# `/dns` is the REST API (/dns/api) and health (/dns/q). The DNS ports, 53 (overlay view) and 5300
+# (tunnel view), UDP and TCP, are reached on the service VIP <env>-qits-dns; nothing is published.
+routes: /dns
+
+# PRIVATE: on qits-private only, served by the private edges.
+exposure: private
+
+# LIVE, not ready: live is the sockets bound and the projection read. Ready also waits for the
+# event catch-up, which a cold replay can take a while for, and the sockets answer SERVFAIL until it
+# is done, so traffic may reach the new task before ready.
+health_path: /dns/q/health/live
+
+# Two tasks, start-first: a deploy loses no query. Both serve the same answers from the shared
+# database; only a write pass takes the zone lock (postgres advisory lock).
+replicas: 2
+update_order: start-first
+
+memory: 128m
+
+# THE RESOLVER (qits-3256 B1): this service is never handed --dns, since it is the resolver.
+dns_resolver: true
+
+# The node address the zone and the answers name, kept in qits-edge's settings by the install.
+inherit_settings: QITS_EDGE_DNS_NODE_ADDRESS
+
+# The service's own database (the projection, the target overrides), the eventstream outbox's
+# database (the catch-up rows of its three listeners), and its own idp service client.
+resources: postgresql:db, postgresql:eventstream:qits_dns_eventstream, idp:client
+
+# NO VOLUMES, NO PUBLISHES, NO ALIASES: a recreate must not move the VIP other services were handed.
+# deployments_test.go pins this.

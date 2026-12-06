@@ -1,0 +1,17 @@
+# Routes qits-dns sends through qits-egress (qits-2784). Each route is a grant
+# (application:qits-dns, route, methods), read by qits-deployments. The secret's VALUE never appears
+# here: it is the qits-egress setting QITS_EGRESS_SECRET_HETZNER_DNS, and the gateway injects it as
+# the bearer.
+#
+# hetzner: the zone's host records (internal/zone), on zones/<zone>/rrsets. The service dials
+# http://<env>-qits-egress:8081/hetzner/v1/ with its own idp bearer; the gateway forwards to
+# https://api.hetzner.cloud/v1/, so the target carries no /v1. In the default shadow mode it sends
+# only GETs. The methods are exactly the ones the client sends: GET (list, get), POST (create,
+# set_records, change_ttl), PUT (labels) and DELETE.
+version: 1
+routes:
+  - name: hetzner
+    target: https://api.hetzner.cloud
+    secret: HETZNER_DNS
+    inject: bearer
+    methods: [GET, POST, PUT, DELETE]

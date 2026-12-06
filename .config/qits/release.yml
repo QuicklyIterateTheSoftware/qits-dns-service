@@ -1,0 +1,27 @@
+# How this repository releases: the packaged go-service recipe (qits-ci-service
+# ci/src/main/resources/release-archetypes/go-service.yml). QA vets and tests every module, checks
+# the sqlc code, and builds the image; a release pushes the image with its SBOM.
+archetype: go-service
+
+artifacts:
+  - { type: docker, name: qits/qits-dns-service, sbom: .sbom/sbom.json }
+  # The OpenAPI document. contracts.CheckOpenAPI (internal/contracts) keeps it in step with the
+  # routes.
+  - { type: docs, name: "@apidocs/qits-dns", path: docs/openapi.yml }
+
+# THE CONTRACTS.
+# - golden-masters: the answers of the API (TestGoldenMasters), which the qits CLI's pacts are
+#   written against (qits-3256 C1).
+# - provider: NOT declared yet. No consumer publishes a pact for this service, so a required
+#   verification has nothing to verify; C1 (the CLI commands) adds `provider:` with its pacts.
+# - entities, database: the entity docs, written by TestEntityExposure and TestEntityDiagram.
+# - pacts: this service's own calls, all made by the platform libraries: TestOwnPacts and the call
+#   guard TestEveryCallHasAPact.
+contracts:
+  application: qits-dns
+  golden-masters: { from: golden-masters/, packages: [maven, npm] }
+  entities: docs/entities.json
+  database: docs/database/
+  pacts:
+    qits-idp-service: { packages: [maven] }
+    qits-events-service: { packages: [maven] }

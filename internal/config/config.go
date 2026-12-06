@@ -1,0 +1,141 @@
+// Package config reads the service's settings from the environment.
+package config
+
+import (
+	"fmt"
+	"net/netip"
+	"os"
+	"strings"
+	"time"
+)
+
+// The zone modes (QITS_DNS_ZONE_MODE).
+const (
+	// Shadow lists the zone and reports the diff it would make; it never
+	// writes. The default.
+	Shadow = "shadow"
+	// Write converges the zone on the plan.
+	Write = "write"
+)
+
+// Config is every setting the service reads. Load fills it from the
+// environment; tests build it directly.
+type Config struct {
+	// Addr is where the HTTP server listens (QITS_HTTP_ADDR, default :8080).
+	Addr string
+	// Domain is the zone, QITS_DOMAIN, lower case and without a trailing
+	// dot. Required.
+	Domain string
+	// Environment is the deployment's own environment (QITS_ENVIRONMENT,
+	// default dev): the one environment whose names are composed, and the
+	// prefix of every wire alias.
+	Environment string
+	// ZoneMode is Shadow or Write (QITS_DNS_ZONE_MODE, default shadow).
+	ZoneMode string
+	// NodeAddress is every value of QITS_EDGE_DNS_NODE_ADDRESS, unparsed:
+	// the node's public IPv4 and IPv6 addresses. Empty: no public record is
+	// written and public names answer SERVFAIL.
+	NodeAddress []string
+	// TunnelAddress is the private names' public-zone and tunnel-view
+	// answer while no PrivateEdgeAnnounced was seen
+	// (QITS_DNS_TUNNEL_ADDRESS, default 100.96.0.1).
+	TunnelAddress string
+	// OverlayListen is the overlay view's address, UDP and TCP
+	// (QITS_DNS_OVERLAY_LISTEN, default :53).
+	OverlayListen string
+	// TunnelListen is the tunnel view's address, UDP and TCP
+	// (QITS_DNS_TUNNEL_LISTEN, default :5300).
+	TunnelListen string
+	// Upstreams are the tunnel view's resolvers for names outside the zone
+	// (QITS_DNS_UPSTREAM, comma-separated host[:port]). Empty: the
+	// nameserver lines of /etc/resolv.conf.
+	Upstreams []string
+	// UpstreamTimeout bounds one forwarded query (QITS_DNS_UPSTREAM_TIMEOUT,
+	// default 2s).
+	UpstreamTimeout time.Duration
+	// HetznerAPI is the RRSet API's base, ending in /v1/
+	// (QITS_DNS_HETZNER_API_URL, default the qits-egress gateway's hetzner
+	// route, http://<env>-qits-egress:8081/hetzner/v1/).
+	HetznerAPI string
+	// HetznerTokenFile, when set, holds a Hetzner token sent as the bearer
+	// instead of the service's idp bearer (QITS_DNS_HETZNER_TOKEN_FILE): the
+	// seed stack's direct mode, with QITS_DNS_HETZNER_API_URL set to
+	// https://api.hetzner.cloud/v1/.
+	HetznerTokenFile string
+	// DBRetryDeadline is how long a database call waits out a database that
+	// is not there yet (QITS_DNS_DB_RETRY_DEADLINE, default 15s).
+	DBRetryDeadline time.Duration
+}
+
+// Load reads the configuration from the environment.
+func Load() (Config, error) {
+	env := get("QITS_ENVIRONMENT", "dev")
+	c := Config{
+		Addr:             get("QITS_HTTP_ADDR", ":8080"),
+		Domain:           Domain(os.Getenv("QITS_DOMAIN")),
+		Environment:      env,
+		ZoneMode:         strings.ToLower(get("QITS_DNS_ZONE_MODE", Shadow)),
+		NodeAddress:      list(os.Getenv("QITS_EDGE_DNS_NODE_ADDRESS")),
+		TunnelAddress:    get("QITS_DNS_TUNNEL_ADDRESS", "100.96.0.1"),
+		OverlayListen:    get("QITS_DNS_OVERLAY_LISTEN", ":53"),
+		TunnelListen:     get("QITS_DNS_TUNNEL_LISTEN", ":5300"),
+		Upstreams:        list(os.Getenv("QITS_DNS_UPSTREAM")),
+		HetznerAPI:       get("QITS_DNS_HETZNER_API_URL", "http://"+env+"-qits-egress:8081/hetzner/v1/"),
+		HetznerTokenFile: strings.TrimSpace(os.Getenv("QITS_DNS_HETZNER_TOKEN_FILE")),
+	}
+	if c.Domain == "" {
+		return c, fmt.Errorf("QITS_DOMAIN is empty: the service has no zone to answer for")
+	}
+	if c.ZoneMode != Shadow && c.ZoneMode != Write {
+		return c, fmt.Errorf("QITS_DNS_ZONE_MODE: %q is neither %s nor %s", c.ZoneMode, Shadow, Write)
+	}
+	if a, err := netip.ParseAddr(c.TunnelAddress); err != nil || !a.Is4() {
+		return c, fmt.Errorf("QITS_DNS_TUNNEL_ADDRESS: %q is not an IPv4 address", c.TunnelAddress)
+	}
+	if !strings.HasSuffix(c.HetznerAPI, "/") {
+		c.HetznerAPI += "/"
+	}
+	var err error
+	if c.UpstreamTimeout, err = duration("QITS_DNS_UPSTREAM_TIMEOUT", 2*time.Second); err != nil {
+		return c, err
+	}
+	if c.DBRetryDeadline, err = duration("QITS_DNS_DB_RETRY_DEADLINE", 15*time.Second); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+// Domain normalises a domain: lower case, no surrounding space, no trailing
+// dot.
+func Domain(v string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(v)), ".")
+}
+
+func get(name, def string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	return def
+}
+
+func duration(name string, def time.Duration) (time.Duration, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(strings.TrimPrefix(strings.ToLower(v), "pt"))
+	if err != nil || d <= 0 {
+		return def, fmt.Errorf("%s: %q is not a positive duration such as 2s", name, v)
+	}
+	return d, nil
+}
+
+func list(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}

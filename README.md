@@ -1,20 +1,105 @@
-# This repository
+# qits-dns-service
 
-> Replace this file with a description of what this component is and does.
+The platform's DNS records (qits-3256). The application is `qits-dns`. It:
 
-This is a **component repository** of a qits project. It was created blank and attached to its
-project's wrapper repository as a submodule, at `components/<component>/<repository>` — the
-directory says which component it belongs to, and its name tells a reader the role it plays
-(`-service`, `-daemon`, `-frontend`, `-app`, `-cli`, `-oci`, `-javalib`/`-jslib`). The name decides
-nothing: what kind of component it is is stated in `.config/qits/repository.yml`
-(`repository: { archetype: DAEMON }`) or when it is created.
+- projects the deployments, the projects and the private edge's tunnel address from the event log
+  into its own database;
+- keeps the public Hetzner zone. **The default zone mode is `shadow`: it reads the zone and reports
+  the diff, and never writes.** It writes only with `QITS_DNS_ZONE_MODE=write`;
+- answers DNS in two views: the overlay view on port 53, for containers on qits-private, and the
+  tunnel view on port 5300, for WireGuard peers. UDP and TCP both.
 
-The wrapper is the project: a repository that is not one of its `.gitmodules` entries is not part of
-the project, and reconciling the wrapper is what puts a stray one back.
+The record model and the zone apply order are ported from qits-edge-service (`HostRecords`,
+`HetznerAddressRecords`, `AddressRecords`, `TunnelDns`, `EnvironmentAuthority`, `PlatformApps`),
+without the qits-2292 migration.
 
-## Files
+## Answers
 
-- `.config/qits/repository.yml` — this repository's qits configuration: its actions and bootstrap
-  chain. It is read in-container per workspace from your branch's checkout, so editing it is an
-  ordinary commit.
-- `.gitignore` — build output and local state, per language. Add yours as the component grows.
+| Name                         | Zone                 | Tunnel view (5300)  | Overlay view (53)                                   |
+|------------------------------|----------------------|---------------------|-----------------------------------------------------|
+| node, apex                   | A/AAAA node          | A node              | A node                                              |
+| public host, door            | CNAME node.<domain>. | A node              | A node                                              |
+| private host, target edge    | A tunnel address     | A tunnel address    | A VIP of `<env>-qits-edge-overlay`, else `-private` |
+| private host, target service | A service VIP        | A service VIP, 10 s | A service VIP, 10 s                                 |
+| unknown name in the zone     | (not touched)        | forwarded upstream  | REFUSED                                             |
+| name outside the zone        |                      | forwarded upstream  | REFUSED                                             |
+
+- Every other TTL in the views is 30 s. The zone's TTL is 60 s, Hetzner's floor.
+- Until the projection has read to the head of the log once, every name in the zone is SERVFAIL.
+- A record type other than A is NOERROR with no answer.
+- The target is `service` when the deployment declares `ingress: direct`, or when an override set
+  through the API says so. An override beats the declaration.
+- `DeploymentActive.publicName: true` makes a private deployment's host public (a CNAME to node).
+- The tunnel address is the newest `PrivateEdgeAnnounced.tunnelAddress`, else
+  `QITS_DNS_TUNNEL_ADDRESS`.
+- The tunnel view forwards to the `nameserver` lines of its own `/etc/resolv.conf` (or
+  `QITS_DNS_UPSTREAM`), over the transport the query came on. No answer in 2 s: SERVFAIL.
+
+## Routes
+
+All need an idp bearer. `qits:system` is admitted to every one.
+
+| Method and path                         | Roles                    | What                                                |
+|-----------------------------------------|--------------------------|-----------------------------------------------------|
+| `GET /dns/api/records`                  | qits:agent, qits:admin   | Every name with its answers in the zone and views   |
+| `GET /dns/api/shadow`                   | qits:agent, qits:admin   | The last zone diff and the answers that differ from edge-overlay's |
+| `PUT /dns/api/targets/{application}`    | qits:admin               | Override the target: `{environment?, target, reason}` |
+| `DELETE /dns/api/targets/{application}` | qits:admin               | Clear an override (`?environment=`)                 |
+| `GET /dns/q/health/live`, `/ready`      | none                     | Live: sockets bound, projection read. Ready adds the databases and the event catch-up |
+| `GET /dns/q/openapi`                    | none                     | `docs/openapi.yml`                                  |
+
+## Events
+
+It consumes, through local DTOs, from the epoch: `DeploymentActive` (`dns.deployment-active`),
+`ProjectCreated`/`ProjectChanged`/`ProjectDeleted` (`dns.project-lifecycle`) and
+`PrivateEdgeAnnounced` (`dns.private-edge-announced`). The upserts are "newest wins", so a replay or
+a frame out of order changes nothing. It publishes no events.
+
+## Zone writes
+
+A pass runs 5 s after a change and every 10 minutes. It touches only A, AAAA and CNAME RRSets
+labelled `qits-exposure=public|private`; never TXT or unlabelled records. Deletes wait until the
+projection has read to the head of the log; before that, a seed pass writes only the node, the apex
+and the platform names. A write pass holds the postgres advisory lock `qits-dns:zone`, so only one
+task writes. In shadow mode every would-be change is logged as `zone record would ...` and shown by
+`GET /dns/api/shadow`.
+
+## Configuration
+
+| Setting                        | Default                                      | What |
+|--------------------------------|----------------------------------------------|------|
+| `QITS_DOMAIN`                  | (required)                                   | The zone |
+| `QITS_ENVIRONMENT`             | `dev`                                        | The environment; names the wire aliases |
+| `QITS_DNS_ZONE_MODE`           | `shadow`                                     | `shadow` or `write` |
+| `QITS_EDGE_DNS_NODE_ADDRESS`   | (none)                                       | The node's addresses, inherited from qits-edge's settings |
+| `QITS_DNS_TUNNEL_ADDRESS`      | `100.96.0.1`                                 | Tunnel address until an edge announces one |
+| `QITS_DNS_OVERLAY_LISTEN`      | `:53`                                        | Overlay view |
+| `QITS_DNS_TUNNEL_LISTEN`       | `:5300`                                      | Tunnel view |
+| `QITS_DNS_UPSTREAM`            | `/etc/resolv.conf`                           | Forwarding resolvers, comma-separated |
+| `QITS_DNS_UPSTREAM_TIMEOUT`    | `2s`                                         | One forwarded query |
+| `QITS_DNS_HETZNER_API_URL`     | `http://<env>-qits-egress:8081/hetzner/v1/`  | The RRSet API |
+| `QITS_DNS_HETZNER_TOKEN_FILE`  | (none)                                       | Direct mode (the seed): a Hetzner token instead of the idp bearer |
+| `QITS_DNS_DB_RETRY_DEADLINE`   | `15s`                                        | How long a query waits for Postgres |
+
+The idp client, the database and the eventstream database come from the deployer's resources
+(`.config/qits/deployments.yml`). The Hetzner grant is `.config/qits/egress.yml`.
+
+## Building and tests
+
+    go vet ./... && go test ./...
+
+- No test skips. The tests that need Postgres start an embedded one per package (`pgtest`). They
+  need `QITS_DOMAIN` and go's credential for qits-mirror; see `pgtest` in qits-integrations-golib's
+  README.
+- Tests use a fake idp that signs real tokens. There is no auth bypass.
+- Queries are SQL in `internal/store/queries`, Go generated by sqlc 1.31.1 (`sqlc generate`,
+  committed). Never edit an applied migration.
+- The pact tests link libpact_ffi (CGO); see qits-integrations-golib's README.
+
+## Contracts
+
+Declared in `.config/qits/release.yml` and checked by `internal/contracts`: the golden masters of
+the API (`golden-masters/`), the OpenAPI document, the entity docs (`docs/entities.json`,
+`docs/database/`), and this service's own pacts with qits-idp-service and qits-events-service
+(`pacts/`). The Hetzner call is excluded from the call guard: it is a third-party API. No
+`provider:` yet: no consumer publishes a pact for this service until the CLI commands (qits-3256 C1).

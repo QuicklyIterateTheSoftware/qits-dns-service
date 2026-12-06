@@ -1,0 +1,16 @@
+{
+  "edge": "public",
+  "version": 1767225600000,
+  "builtAt": "2026-01-01T00:10:00Z",
+  "applications": [
+    {"environment": "dev", "application": "qits-hostless", "exposure": "public", "browserHost": null,
+     "endpoints": [{"path": "/hostless", "upstreamHost": "dev-qits-hostless", "upstreamPort": 8080}], "navigation": []},
+    {"environment": "dev", "application": "qits-landing", "exposure": "public", "browserHost": "landing",
+     "endpoints": [{"path": "/", "upstreamHost": "dev-qits-landing", "upstreamPort": 8080}], "navigation": []}
+  ],
+  "withdrawn": [
+    {"environment": "dev", "application": "qits-ci", "host": "ci", "exposure": "private"},
+    {"environment": "dev", "application": "qits-mirror", "host": "mirror", "exposure": "private"},
+    {"environment": "dev", "application": "qits-stt", "host": "stt", "exposure": "private"}
+  ]
+}

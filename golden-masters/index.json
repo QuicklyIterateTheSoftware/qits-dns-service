@@ -1,0 +1,87 @@
+{
+  "formatVersion": 1,
+  "provider": "qits-dns",
+  "states": [
+    {
+      "name": "a platform with public and private names",
+      "slug": "a-platform-with-public-and-private-names",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listRecords",
+          "method": "GET",
+          "path": "/dns/api/records",
+          "status": 200,
+          "file": "a-platform-with-public-and-private-names/listRecords.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "shas": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getShadow",
+          "method": "GET",
+          "path": "/dns/api/shadow",
+          "status": 200,
+          "file": "a-platform-with-public-and-private-names/getShadow.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.at",
+              "$.answersAt"
+            ],
+            "strings": [],
+            "shas": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "an application with a private host",
+      "slug": "an-application-with-a-private-host",
+      "params": {
+        "application": "qits-ci"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "setTarget",
+          "method": "PUT",
+          "path": "/dns/api/targets/{application}",
+          "status": 204,
+          "body": {
+            "target": "service",
+            "reason": "the edge is down"
+          },
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "shas": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "clearTarget",
+          "method": "DELETE",
+          "path": "/dns/api/targets/{application}",
+          "status": 204,
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "shas": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

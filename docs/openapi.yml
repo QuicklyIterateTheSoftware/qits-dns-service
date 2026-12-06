@@ -1,0 +1,228 @@
+# The qits-dns REST API (qits-3256). Every call needs an idp bearer; qits:system is admitted to
+# every operation. contracts.CheckOpenAPI (internal/contracts) holds this file to the routes.
+---
+openapi: 3.1.0
+info:
+  title: qits-dns
+  version: "1"
+  description: >-
+    The platform's DNS records: every composed name with its answers in the public zone and in
+    the two views (overlay, port 53; tunnel, port 5300), the shadow report, and the break-glass
+    override of a private name's target.
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  parameters:
+    application:
+      name: application
+      in: path
+      required: true
+      description: The application name, as its deployments.yml deploys it
+      schema:
+        type: string
+  schemas:
+    Record:
+      type: object
+      required: [name, fqdn, exposure, environment, application, target, source, answers]
+      properties:
+        name:
+          type: string
+          description: Relative to the zone; "@" is the apex
+        fqdn:
+          type: string
+        exposure:
+          type: string
+          enum: [public, private]
+        environment:
+          type: [string, "null"]
+        application:
+          type: [string, "null"]
+          description: The application behind the name; null for the node, the apex and the doors
+        target:
+          type: string
+          enum: [edge, service]
+        source:
+          type: string
+          enum: [platform, deployment, override]
+        answers:
+          $ref: "#/components/schemas/Answers"
+    Answers:
+      type: object
+      required: [zone, tunnel, overlay]
+      properties:
+        zone:
+          type: [string, "null"]
+          description: >-
+            What the public zone should hold, as "<type> <values>" joined by "; "; null while
+            nothing is written for the name
+        tunnel:
+          type: string
+          description: The tunnel view's A answer, as "A <address>[,...]", or the rcode
+        overlay:
+          type: string
+          description: The overlay view's A answer, as "A <address>[,...]", or the rcode
+    Change:
+      type: object
+      required: [name, type]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          enum: [A, AAAA, CNAME]
+        values:
+          type: array
+          items:
+            type: string
+        exposure:
+          type: string
+          enum: [public, private]
+        ttl:
+          type: integer
+    Mismatch:
+      type: object
+      required: [name, view, dns, edge]
+      properties:
+        name:
+          type: string
+        view:
+          type: string
+          enum: [overlay, tunnel]
+        dns:
+          type: string
+          description: This service's answer
+        edge:
+          type: string
+          description: The edge's answer
+    Shadow:
+      type: object
+      required: [zoneMode, zone, answers, at]
+      properties:
+        zoneMode:
+          type: string
+          enum: [shadow, write]
+        zone:
+          type: object
+          description: What the last zone pass wrote (write) or would write (shadow)
+          required: [create, set, delete]
+          properties:
+            create:
+              type: array
+              items:
+                $ref: "#/components/schemas/Change"
+            set:
+              type: array
+              items:
+                $ref: "#/components/schemas/Change"
+            delete:
+              type: array
+              items:
+                $ref: "#/components/schemas/Change"
+        answers:
+          type: array
+          description: The names whose overlay answer differs from the overlay edge's
+          items:
+            $ref: "#/components/schemas/Mismatch"
+        at:
+          type: [string, "null"]
+          format: date-time
+          description: When the last zone pass ran
+        answersAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the answers were last compared
+    TargetRequest:
+      type: object
+      required: [target, reason]
+      properties:
+        environment:
+          type: string
+          description: The environment the override holds in; absent or empty is every environment
+        target:
+          type: string
+          enum: [edge, service]
+        reason:
+          type: string
+security:
+  - bearer: []
+paths:
+  /dns/api/records:
+    get:
+      operationId: listRecords
+      summary: Every composed name with its answers
+      description: "Roles: qits:agent, qits:admin, qits:system."
+      responses:
+        "200":
+          description: The names, sorted by name
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Record"
+        "401":
+          description: No valid bearer
+        "403":
+          description: The bearer's roles do not allow this
+        "503":
+          description: The projection has not been read yet
+  /dns/api/shadow:
+    get:
+      operationId: getShadow
+      summary: The zone diff of the last pass and the answers that differ from the edge's
+      description: "Roles: qits:agent, qits:admin, qits:system."
+      responses:
+        "200":
+          description: The shadow report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Shadow"
+        "401":
+          description: No valid bearer
+        "403":
+          description: The bearer's roles do not allow this
+  /dns/api/targets/{application}:
+    parameters:
+      - $ref: "#/components/parameters/application"
+    put:
+      operationId: setTarget
+      summary: Override the target of an application's private names
+      description: >-
+        Stored as data; it beats the deployment's ingress declaration and changes the answers
+        within 5 seconds. Roles: qits:admin, qits:system.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TargetRequest"
+      responses:
+        "204":
+          description: Set
+        "400":
+          description: The body is no target request, or the target or the reason is missing
+        "401":
+          description: No valid bearer
+        "403":
+          description: The bearer's roles do not allow this
+    delete:
+      operationId: clearTarget
+      summary: Clear an override; the deployment's declaration holds again
+      description: "Roles: qits:admin, qits:system."
+      parameters:
+        - name: environment
+          in: query
+          required: false
+          description: The environment of the override; absent is the every-environment override
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Cleared, or there was none
+        "401":
+          description: No valid bearer
+        "403":
+          description: The bearer's roles do not allow this

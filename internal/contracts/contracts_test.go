@@ -1,0 +1,95 @@
+// Package contracts_test holds this service's contracts to the platform's
+// contract tooling (qits-integrations-golib contracts): the golden masters
+// of its API, the OpenAPI document, its own consumer pacts and the call
+// guard. This service declares; the library does the work.
+package contracts_test
+
+import (
+	"net/http"
+	"testing"
+
+	"qits.wohlben.eu/qits-dns-service/internal/api"
+	"qits.wohlben.eu/qits-dns-service/internal/projection"
+	"qits.wohlben.eu/qits-dns-service/internal/testkit"
+	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
+	"qits.wohlben.eu/qits-eventstream-golib"
+	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/contracts"
+)
+
+func TestMain(m *testing.M) { testkit.Main(m) }
+
+func start(t *testing.T) (*testkit.Env, *states, func(*http.Request)) {
+	z := testkit.NewZone()
+	env := testkit.Start(t, z)
+	bearer := env.Idp.Mint(t, "qits:admin")
+	return env, &states{t: t, env: env, zone: z}, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+bearer) }
+}
+
+// TestGoldenMasters keeps golden-masters/ current: the answers of this
+// service's API that the consumers (the qits CLI, qits-3256 C1) write their
+// pacts against.
+func TestGoldenMasters(t *testing.T) {
+	env, s, prepare := start(t)
+	handlers := s.handlers()
+	contracts.CheckGoldenMasters(t, contracts.GoldenOptions{
+		BaseURL: env.URL,
+		Prepare: prepare,
+		Setup: func(t *testing.T, state string) map[string]any {
+			setup, ok := handlers[state]
+			if !ok {
+				t.Fatalf("no provider state %q", state)
+			}
+			s.reset()
+			return setup()
+		},
+	})
+}
+
+// TestOpenAPI keeps docs/openapi.yml in step with the routes.
+func TestOpenAPI(t *testing.T) {
+	env, _, _ := start(t)
+	contracts.CheckOpenAPI(t, contracts.OpenAPIOptions{Register: func(m contracts.Mux) { env.Register(api.Mux(m)) }})
+}
+
+// listeners are the durable listeners, as the catch-up rows read them.
+func listeners() []contracts.CatchUpListener {
+	var out []contracts.CatchUpListener
+	for _, l := range (&projection.Projection{}).Listeners() {
+		out = append(out, contracts.CatchUpListener{ConsumerID: l.ConsumerID, Names: l.Names, ReplayFromEpoch: l.ReplayFromEpoch})
+	}
+	return out
+}
+
+// ownPacts are this service's calls to other services, all made by the
+// platform libraries: the idp calls of auth, and the bus's publish and the
+// three durable listeners' catch-up reads.
+func ownPacts(t *testing.T) []contracts.ConsumerPact {
+	return []contracts.ConsumerPact{
+		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint}),
+		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
+			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody,
+			Newest: eventstream.PactNewest, After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
+			Listeners: listeners(),
+		}),
+	}
+}
+
+func TestOwnPacts(t *testing.T) {
+	for _, p := range ownPacts(t) {
+		p.Run(t)
+	}
+}
+
+// TestEveryCallHasAPact fails when the code makes a call no pact covers.
+func TestEveryCallHasAPact(t *testing.T) {
+	contracts.Guard(t, contracts.GuardOptions{
+		Pacts: ownPacts(t),
+		Excluded: map[string]string{
+			"internal/zone.Hetzner.call": "the RRSet API of api.hetzner.cloud, a third-party API, reached through the " +
+				"qits-egress gateway that relays it and reads only the bearer; the edge's HetznerAddressRecords is " +
+				"excluded the same way (@RawHttpClient)",
+		},
+	})
+}

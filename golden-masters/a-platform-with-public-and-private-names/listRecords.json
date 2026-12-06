@@ -1,0 +1,100 @@
+[
+  {
+    "name": "@",
+    "fqdn": "wohlben.eu",
+    "exposure": "public",
+    "environment": null,
+    "application": null,
+    "target": "edge",
+    "source": "platform",
+    "answers": {
+      "zone": "A 46.224.171.33",
+      "tunnel": "A 46.224.171.33",
+      "overlay": "A 46.224.171.33"
+    }
+  },
+  {
+    "name": "ci.qits",
+    "fqdn": "ci.qits.wohlben.eu",
+    "exposure": "private",
+    "environment": "dev",
+    "application": "qits-ci",
+    "target": "edge",
+    "source": "deployment",
+    "answers": {
+      "zone": "A 100.96.0.1",
+      "tunnel": "A 100.96.0.1",
+      "overlay": "A 10.231.0.2"
+    }
+  },
+  {
+    "name": "idp.qits",
+    "fqdn": "idp.qits.wohlben.eu",
+    "exposure": "public",
+    "environment": "dev",
+    "application": "qits-idp",
+    "target": "edge",
+    "source": "platform",
+    "answers": {
+      "zone": "CNAME node.wohlben.eu.",
+      "tunnel": "A 46.224.171.33",
+      "overlay": "A 46.224.171.33"
+    }
+  },
+  {
+    "name": "mirror.qits",
+    "fqdn": "mirror.qits.wohlben.eu",
+    "exposure": "private",
+    "environment": "dev",
+    "application": "qits-mirror",
+    "target": "service",
+    "source": "deployment",
+    "answers": {
+      "zone": "A 10.231.0.9",
+      "tunnel": "A 10.231.0.9",
+      "overlay": "A 10.231.0.9"
+    }
+  },
+  {
+    "name": "node",
+    "fqdn": "node.wohlben.eu",
+    "exposure": "public",
+    "environment": null,
+    "application": null,
+    "target": "edge",
+    "source": "platform",
+    "answers": {
+      "zone": "A 46.224.171.33",
+      "tunnel": "A 46.224.171.33",
+      "overlay": "A 46.224.171.33"
+    }
+  },
+  {
+    "name": "qits",
+    "fqdn": "qits.wohlben.eu",
+    "exposure": "public",
+    "environment": null,
+    "application": null,
+    "target": "edge",
+    "source": "platform",
+    "answers": {
+      "zone": "CNAME node.wohlben.eu.",
+      "tunnel": "A 46.224.171.33",
+      "overlay": "A 46.224.171.33"
+    }
+  },
+  {
+    "name": "registry.qits",
+    "fqdn": "registry.qits.wohlben.eu",
+    "exposure": "public",
+    "environment": "dev",
+    "application": "qits-artifacts",
+    "target": "edge",
+    "source": "platform",
+    "answers": {
+      "zone": "CNAME node.wohlben.eu.",
+      "tunnel": "A 46.224.171.33",
+      "overlay": "A 46.224.171.33"
+    }
+  }
+]

@@ -1,0 +1,73 @@
+{
+  "formatVersion": 2,
+  "application": "qits-dns",
+  "entities": [
+    {
+      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsDeployment",
+      "table": "dns_deployment",
+      "marking": "projection",
+      "reason": null,
+      "projectionOf": "qits-deployments:DeploymentActive",
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsProject",
+      "table": "dns_project",
+      "marking": "projection",
+      "reason": null,
+      "projectionOf": "qits-projects:Project",
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsState",
+      "table": "dns_state",
+      "marking": "technical",
+      "reason": "When the event listeners last read to the head of the log: the gate for zone deletes and answers in the zone, not product data",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsTarget",
+      "table": "dns_target",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "clearTarget",
+          "method": "DELETE",
+          "path": "/dns/api/targets/{application}",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        },
+        {
+          "operationId": "setTarget",
+          "method": "PUT",
+          "path": "/dns/api/targets/{application}",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsTunnel",
+      "table": "dns_tunnel",
+      "marking": "projection",
+      "reason": null,
+      "projectionOf": "qits-edge:PrivateEdgeAnnounced",
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    }
+  ]
+}

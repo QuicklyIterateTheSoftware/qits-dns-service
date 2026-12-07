@@ -71,7 +71,7 @@ task writes. In shadow mode every would-be change is logged as `zone record woul
 | `QITS_DOMAIN`                  | (required)                                   | The zone |
 | `QITS_ENVIRONMENT`             | `dev`                                        | The environment; names the wire aliases |
 | `QITS_DNS_ZONE_MODE`           | `shadow`                                     | `shadow` or `write` |
-| `QITS_EDGE_DNS_NODE_ADDRESS`   | (none)                                       | The node's addresses, inherited from qits-edge's settings |
+| `QITS_EDGE_DNS_NODE_ADDRESS`   | (none)                                       | The node's addresses: a setting of qits-dns in qits-deployments |
 | `QITS_DNS_TUNNEL_ADDRESS`      | `100.96.0.1`                                 | Tunnel address until an edge announces one |
 | `QITS_DNS_OVERLAY_LISTEN`      | `:53`                                        | Overlay view |
 | `QITS_DNS_TUNNEL_LISTEN`       | `:5300`                                      | Tunnel view |

@@ -29,8 +29,9 @@ memory: 128m
 # THE RESOLVER (qits-3256 B1): this service is never handed --dns, since it is the resolver.
 dns_resolver: true
 
-# The node address the zone and the answers name, kept in qits-edge's settings by the install.
-inherit_settings: QITS_EDGE_DNS_NODE_ADDRESS
+# The node address the zone and the answers name is the setting QITS_EDGE_DNS_NODE_ADDRESS of
+# qits-dns itself (`qits deployments settings set --application qits-dns`). A main application
+# cannot inherit settings: only a variant file may.
 
 # The service's own database (the projection, the target overrides), the eventstream outbox's
 # database (the catch-up rows of its three listeners), and its own idp service client.

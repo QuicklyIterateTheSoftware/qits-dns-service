@@ -70,6 +70,20 @@
     }
   },
   {
+    "name": "public.qits",
+    "fqdn": "public.qits.wohlben.eu",
+    "exposure": "public",
+    "environment": "dev",
+    "application": "qits-public",
+    "target": "edge",
+    "source": "deployment",
+    "answers": {
+      "zone": "CNAME node.wohlben.eu.",
+      "tunnel": "A 46.224.171.33",
+      "overlay": "A 46.224.171.33"
+    }
+  },
+  {
     "name": "qits",
     "fqdn": "qits.wohlben.eu",
     "exposure": "public",

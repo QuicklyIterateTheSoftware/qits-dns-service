@@ -149,6 +149,23 @@ type Name struct {
 	// Target is edge or service; edge for every public name.
 	Target string
 	Source string
+	// PublicName is true for the host of a deployment that declares
+	// public_name: true (qits-public). The edges do not know the key and
+	// serve it as a private name, so a difference from them is expected.
+	PublicName bool
+}
+
+// ExpectedPublicName is why a difference at a public_name host is expected:
+// the shadow report says it beside the entry.
+const ExpectedPublicName = "public_name: the edges do not know the key and serve this host as a private name; qits-dns serves it as public, as the reconciliation of 2026-12-06 decides"
+
+// Expected is why a difference from the edges at n is expected; "" when it
+// is not.
+func (n Name) Expected() string {
+	if n.PublicName {
+		return ExpectedPublicName
+	}
+	return ""
 }
 
 // Model is every composed name of one state.
@@ -248,7 +265,7 @@ func build(s State, doors bool, deployments []Deployment, outside func(string)) 
 					continue
 				}
 				n := Name{Name: rel, Kind: KindHost, Exposure: d.Class(), Environment: env, Application: d.Application,
-					Alias: env + "-" + d.Application, Target: TargetEdge, Source: SourceDeployment}
+					Alias: env + "-" + d.Application, Target: TargetEdge, Source: SourceDeployment, PublicName: d.PublicName}
 				if n.Exposure == Private {
 					n.Target, n.Source = target(s.Targets, d)
 				}

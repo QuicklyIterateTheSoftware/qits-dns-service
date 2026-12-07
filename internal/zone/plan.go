@@ -31,6 +31,9 @@ type Plan struct {
 	PublicActive bool
 	// PrivateActive is false without a tunnel address.
 	PrivateActive bool
+	// Expected are the names whose change is expected while the edges still
+	// write the zone, and why (records.Name.Expected).
+	Expected map[string]string
 }
 
 // Wants are every want, in write order.
@@ -80,7 +83,12 @@ func MakePlan(model *records.Model, in Inputs) Plan {
 			v4 = append(v4, a)
 		}
 	}
-	p := Plan{Reserved: map[string]bool{}, PublicActive: publicActive, PrivateActive: privateActive}
+	p := Plan{Reserved: map[string]bool{}, PublicActive: publicActive, PrivateActive: privateActive, Expected: map[string]string{}}
+	for _, n := range model.Names {
+		if why := n.Expected(); why != "" {
+			p.Expected[n.Name] = why
+		}
+	}
 	if reserveNode {
 		p.Reserved[records.NodeLabel] = true
 	}

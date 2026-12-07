@@ -219,12 +219,44 @@ func TestTheShadowComparisonListsTheNamesThatDiffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer edge.Shutdown(context.Background())
-	got := Compare(context.Background(), c, edge.UDPAddr(), time.Second)
+	got := Compare(context.Background(), c, Overlay, edge.UDPAddr(), time.Second)
 	var names []string
 	for _, m := range got {
 		names = append(names, m.Name)
 	}
-	if !slices.Equal(names, []string{"ci.qits.wohlben.eu"}) || got[0].DNS != "A 10.231.0.3" || got[0].Edge != "SERVFAIL" {
+	if !slices.Equal(names, []string{"ci.qits.wohlben.eu"}) || got[0].DNS != "A 10.231.0.3" || got[0].Edge != "SERVFAIL" || got[0].Expected != "" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// The live difference of 2026-12-07: the edges serve qits-public's host as a
+// private name (their own VIP on the overlay, the tunnel address on the
+// tunnel); qits-dns serves it as public. Both views mark it expected.
+func TestAPublicNameDifferenceIsMarkedExpected(t *testing.T) {
+	c := current(true)
+	edgeAnswers := func() *Current {
+		e := current(true)
+		m := records.Build(records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev",
+			Projects: map[string]bool{"qits": false},
+			Deployments: []records.Deployment{
+				{Environment: "dev", Application: "qits-landing", Host: "landing"},
+				{Environment: "dev", Application: "qits-ci", Host: "ci", Exposure: "private"},
+				{Environment: "dev", Application: "qits-mirror", Host: "mirror", Exposure: "private", Ingress: "direct"},
+				{Environment: "dev", Application: "qits-docs", Host: "docs", Exposure: "private", Ingress: "direct"},
+				{Environment: "dev", Application: "qits-public", Host: "public", Exposure: "private"},
+			}}, nil)
+		e.Model = m
+		return e
+	}
+	for _, view := range []View{Overlay, Tunnel} {
+		edge := &Server{View: view, Addr: "127.0.0.1:0", Current: edgeAnswers}
+		if err := edge.Listen(); err != nil {
+			t.Fatal(err)
+		}
+		got := Compare(context.Background(), c, view, edge.UDPAddr(), time.Second)
+		edge.Shutdown(context.Background())
+		if len(got) != 1 || got[0].Name != "public.qits.wohlben.eu" || got[0].View != view || got[0].Expected != records.ExpectedPublicName {
+			t.Fatalf("%s: %+v", view, got)
+		}
 	}
 }

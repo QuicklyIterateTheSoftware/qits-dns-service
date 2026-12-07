@@ -18,13 +18,17 @@ type Mismatch struct {
 	// "NOERROR" with no address, or the rcode.
 	DNS  string `json:"dns"`
 	Edge string `json:"edge"`
+	// Expected, when set, says why this difference is expected: it does not
+	// count against the cutover.
+	Expected string `json:"expected,omitempty"`
 }
 
-// Compare asks edge (host:port, the overlay edge's VIP on 53) for the A
-// record of every name of cur and returns the names whose answer differs
-// from this service's overlay view (qits-3256 D8). A name the edge does not
-// answer at all is a mismatch too.
-func Compare(ctx context.Context, cur *Current, edge string, timeout time.Duration) []Mismatch {
+// Compare asks edge (host:port) for the A record of every name of cur and
+// returns the names whose answer differs from this service's answer in view
+// (qits-3256 D8): the overlay view against the overlay edge's VIP on 53, the
+// tunnel view against the private edge's tunnel view on 5300. A name the
+// edge does not answer at all is a mismatch too.
+func Compare(ctx context.Context, cur *Current, view View, edge string, timeout time.Duration) []Mismatch {
 	out := []Mismatch{}
 	if cur == nil || cur.Model == nil || edge == "" {
 		return out
@@ -34,7 +38,7 @@ func Compare(ctx context.Context, cur *Current, edge string, timeout time.Durati
 		if ctx.Err() != nil {
 			break
 		}
-		mine := describe(cur.Ask(Overlay, n.FQDN, dns.TypeA))
+		mine := describe(cur.Ask(view, n.FQDN, dns.TypeA))
 		q := new(dns.Msg)
 		q.SetQuestion(dns.Fqdn(n.FQDN), dns.TypeA)
 		theirs := "no answer"
@@ -48,7 +52,7 @@ func Compare(ctx context.Context, cur *Current, edge string, timeout time.Durati
 			theirs = format(reply.Rcode, addrs)
 		}
 		if mine != theirs {
-			out = append(out, Mismatch{Name: n.FQDN, View: Overlay, DNS: mine, Edge: theirs})
+			out = append(out, Mismatch{Name: n.FQDN, View: view, DNS: mine, Edge: theirs, Expected: n.Expected()})
 		}
 	}
 	return out

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -218,27 +219,54 @@ func (e *Engine) fingerprint(in zone.Input, model *records.Model, aliases []stri
 	return b.String()
 }
 
-// CompareAnswers compares this service's overlay answers with the overlay
-// edge's for every known name (qits-3256 D8) and keeps the mismatches.
+// EdgeTunnelViewPort is the private edge's tunnel-view port (qits-3259
+// T4.1), which the tunnel view is compared against.
+const EdgeTunnelViewPort = "5300"
+
+// CompareAnswers compares this service's answers with the edges' for every
+// known name (qits-3256 D8) and keeps the mismatches: the overlay view with
+// the overlay edge's VIP on 53, the tunnel view with the private edge's VIP
+// on 5300. An edge whose VIP is not known is skipped. Once an edge forwards
+// to this service, its comparison is with itself and always empty.
 func (e *Engine) CompareAnswers(ctx context.Context) {
-	vip, ok := e.VIPs.Get(e.EdgeAliases()[0])
-	if !ok {
+	cur := e.Current()
+	mismatches := []responder.Mismatch{}
+	edges := map[responder.View]string{}
+	aliases := e.EdgeAliases()
+	if vip, ok := e.VIPs.Get(aliases[0]); ok {
+		edges[responder.Overlay] = net.JoinHostPort(vip, "53")
+	}
+	if vip, ok := e.VIPs.Get(aliases[1]); ok {
+		edges[responder.Tunnel] = net.JoinHostPort(vip, EdgeTunnelViewPort)
+	}
+	if len(edges) == 0 {
 		return
 	}
-	mismatches := responder.Compare(ctx, e.Current(), vip+":53", 2*time.Second)
+	for _, view := range []responder.View{responder.Overlay, responder.Tunnel} {
+		if edge, ok := edges[view]; ok {
+			mismatches = append(mismatches, responder.Compare(ctx, cur, view, edge, 2*time.Second)...)
+		}
+	}
+	key := func(m responder.Mismatch) string { return string(m.View) + "|" + m.Name + "|" + m.DNS + "|" + m.Edge }
 	e.mu.Lock()
 	seen := map[string]bool{}
 	for _, m := range e.answers {
-		seen[m.Name+"|"+m.DNS+"|"+m.Edge] = true
+		seen[key(m)] = true
 	}
 	e.answers, e.answersAt = mismatches, time.Now().UTC()
 	e.mu.Unlock()
 	// One line per change: a mismatch that was there the last time is not
 	// said again.
 	for _, m := range mismatches {
-		if !seen[m.Name+"|"+m.DNS+"|"+m.Edge] {
-			e.Log.Info("shadow: answer differs from the overlay edge's", "name", m.Name, "dns", m.DNS, "edge", m.Edge, "edgeVip", vip)
+		if seen[key(m)] {
+			continue
 		}
+		if m.Expected != "" {
+			e.Log.Info("shadow: answer differs from the edge's, as expected", "view", m.View, "name", m.Name, "dns", m.DNS, "edge", m.Edge,
+				"edgeAddress", edges[m.View], "expected", m.Expected)
+			continue
+		}
+		e.Log.Info("shadow: answer differs from the edge's", "view", m.View, "name", m.Name, "dns", m.DNS, "edge", m.Edge, "edgeAddress", edges[m.View])
 	}
 }
 

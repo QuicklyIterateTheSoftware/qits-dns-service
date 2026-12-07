@@ -81,6 +81,9 @@ components:
           enum: [public, private]
         ttl:
           type: integer
+        expected:
+          type: string
+          description: Why this change is expected while the edges still write the zone; absent when it is not
     Mismatch:
       type: object
       required: [name, view, dns, edge]
@@ -96,6 +99,9 @@ components:
         edge:
           type: string
           description: The edge's answer
+        expected:
+          type: string
+          description: Why this difference is expected; absent when it is not
     Shadow:
       type: object
       required: [zoneMode, zone, answers, at]
@@ -122,7 +128,9 @@ components:
                 $ref: "#/components/schemas/Change"
         answers:
           type: array
-          description: The names whose overlay answer differs from the overlay edge's
+          description: >-
+            The names whose answer differs from the edge's: the overlay view against the overlay
+            edge (port 53), the tunnel view against the private edge's tunnel view (port 5300)
           items:
             $ref: "#/components/schemas/Mismatch"
         at:

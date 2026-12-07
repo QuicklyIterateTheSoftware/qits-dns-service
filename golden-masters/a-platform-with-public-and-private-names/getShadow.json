@@ -27,6 +27,15 @@
         "exposure": "public"
       },
       {
+        "name": "public.qits",
+        "type": "CNAME",
+        "values": [
+          "node.wohlben.eu."
+        ],
+        "exposure": "public",
+        "expected": "public_name: the edges do not know the key and serve this host as a private name; qits-dns serves it as public, as the reconciliation of 2026-12-06 decides"
+      },
+      {
         "name": "registry.qits",
         "type": "CNAME",
         "values": [
@@ -53,6 +62,11 @@
     ],
     "set": [],
     "delete": [
+      {
+        "name": "public.qits",
+        "type": "A",
+        "expected": "public_name: the edges do not know the key and serve this host as a private name; qits-dns serves it as public, as the reconciliation of 2026-12-06 decides"
+      },
       {
         "name": "retired.qits",
         "type": "A"

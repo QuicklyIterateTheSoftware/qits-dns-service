@@ -36,6 +36,9 @@ type Change struct {
 	Values   []string `json:"values,omitempty"`
 	Exposure string   `json:"exposure,omitempty"`
 	TTL      int      `json:"ttl,omitempty"`
+	// Expected, when set, says why this change is expected while the edges
+	// still write the zone: it does not count against the cutover.
+	Expected string `json:"expected,omitempty"`
 }
 
 // Report is the last pass: the zone writes it made (write mode) or would
@@ -257,6 +260,7 @@ const (
 //
 // A seed pass makes only the creates and sets.
 func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, seed bool) error {
+	zone.expected = plan.Expected
 	// ---- reads: all of them, before any write ----
 	owned, err := zone.Owned(ctx)
 	if err != nil {
@@ -601,6 +605,8 @@ type recorder struct {
 	Records
 	write  bool
 	report Report
+	// expected are the plan's expected names and why (Plan.Expected).
+	expected map[string]string
 }
 
 func (z *recorder) Create(ctx context.Context, name, typ string, values []string, exposure string) error {
@@ -609,7 +615,7 @@ func (z *recorder) Create(ctx context.Context, name, typ string, values []string
 			return err
 		}
 	}
-	z.report.Create = append(z.report.Create, Change{Name: name, Type: typ, Values: values, Exposure: exposure})
+	z.report.Create = append(z.report.Create, Change{Name: name, Type: typ, Values: values, Exposure: exposure, Expected: z.expected[name]})
 	return nil
 }
 
@@ -640,11 +646,11 @@ func (z *recorder) Delete(ctx context.Context, name, typ string) error {
 			return err
 		}
 	}
-	z.report.Delete = append(z.report.Delete, Change{Name: name, Type: typ})
+	z.report.Delete = append(z.report.Delete, Change{Name: name, Type: typ, Expected: z.expected[name]})
 	return nil
 }
 
 // set records one changed RRSet: its new values, label and TTL.
 func (z *recorder) set(w Want) {
-	z.report.Set = append(z.report.Set, Change{Name: w.Name, Type: w.Type, Values: w.Values, Exposure: w.Exposure, TTL: TTL})
+	z.report.Set = append(z.report.Set, Change{Name: w.Name, Type: w.Type, Values: w.Values, Exposure: w.Exposure, TTL: TTL, Expected: z.expected[w.Name]})
 }

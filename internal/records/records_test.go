@@ -78,3 +78,16 @@ func TestAPublicNameMakesAPrivateHostPublic(t *testing.T) {
 		t.Fatalf("%+v", n)
 	}
 }
+
+func TestOnlyAPublicNameHostIsAnExpectedDifference(t *testing.T) {
+	m := Build(State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev", Projects: map[string]bool{"qits": false},
+		Deployments: []Deployment{
+			{Environment: "dev", Application: "qits-public", Host: "public", Exposure: "private", PublicName: true},
+			{Environment: "dev", Application: "qits-ci", Host: "ci", Exposure: "private"},
+		}}, nil)
+	public, _ := m.Lookup("public.qits.wohlben.eu")
+	ci, _ := m.Lookup("ci.qits.wohlben.eu")
+	if public.Expected() != ExpectedPublicName || ci.Expected() != "" {
+		t.Fatalf("%q %q", public.Expected(), ci.Expected())
+	}
+}

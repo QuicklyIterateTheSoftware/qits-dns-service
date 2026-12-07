@@ -4,7 +4,7 @@
 archetype: go-service
 
 artifacts:
-  - { type: docker, name: qits/qits-dns-service, sbom: .sbom/sbom.json }
+  - { type: docker, name: qits/qits-dns, sbom: .sbom/sbom.json }
   # The OpenAPI document. contracts.CheckOpenAPI (internal/contracts) keeps it in step with the
   # routes.
   - { type: docs, name: "@apidocs/qits-dns", path: docs/openapi.yml }

@@ -1,7 +1,7 @@
 # How qits-deployments deploys this repository (qits-3256 D10). It reads this file from the git
 # host at the built sha, so the answer travels with the commit.
 #
-# The application is qits-dns (image qits/qits-dns-service, databases qits_dns and
+# The application is qits-dns (image qits/qits-dns, databases qits_dns and
 # qits_dns_eventstream, idp client <env>-qits-dns).
 application: qits-dns
 

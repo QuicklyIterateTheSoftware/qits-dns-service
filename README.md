@@ -30,6 +30,11 @@ without the qits-2292 migration.
 - The target is `service` when the deployment declares `ingress: direct`, or when an override set
   through the API says so. An override beats the declaration.
 - `DeploymentActive.publicName: true` makes a private deployment's host public (a CNAME to node).
+  That is qits-public's `public.qits.<domain>`: in both views it answers the node, as on the
+  internet. Its internal address would be wrong: qits-public's VIP serves 8443, not 443, and the
+  overlay edge routes only `/public` on that host, not the claimed paths. The edges do not know
+  the key and serve the host as a private name, so the shadow report marks that difference
+  `expected`.
 - The tunnel address is the newest `PrivateEdgeAnnounced.tunnelAddress`, else
   `QITS_DNS_TUNNEL_ADDRESS`.
 - The tunnel view forwards to the `nameserver` lines of its own `/etc/resolv.conf` (or
@@ -42,7 +47,7 @@ All need an idp bearer. `qits:system` is admitted to every one.
 | Method and path                         | Roles                    | What                                                |
 |-----------------------------------------|--------------------------|-----------------------------------------------------|
 | `GET /dns/api/records`                  | qits:agent, qits:admin   | Every name with its answers in the zone and views   |
-| `GET /dns/api/shadow`                   | qits:agent, qits:admin   | The last zone diff and the answers that differ from edge-overlay's |
+| `GET /dns/api/shadow`                   | qits:agent, qits:admin   | The last zone diff and the answers that differ from the edges' |
 | `PUT /dns/api/targets/{application}`    | qits:admin               | Override the target: `{environment?, target, reason}` |
 | `DELETE /dns/api/targets/{application}` | qits:admin               | Clear an override (`?environment=`)                 |
 | `GET /dns/q/health/live`, `/ready`      | none                     | Live: sockets bound, projection read. Ready adds the databases and the event catch-up |
@@ -61,8 +66,27 @@ A pass runs 5 s after a change and every 10 minutes. It touches only A, AAAA and
 labelled `qits-exposure=public|private`; never TXT or unlabelled records. Deletes wait until the
 projection has read to the head of the log; before that, a seed pass writes only the node, the apex
 and the platform names. A write pass holds the postgres advisory lock `qits-dns:zone`, so only one
-task writes. In shadow mode every would-be change is logged as `zone record would ...` and shown by
-`GET /dns/api/shadow`.
+task writes. In shadow mode every would-be change is logged as `zone record would ... (shadow,
+nothing written)` and shown by `GET /dns/api/shadow`; in write mode as `zone record created`,
+`updated` or `deleted`.
+
+In write mode, a change that this service makes again within an hour means something put the
+record back in between: a second writer, such as qits-edge-private while its writer is on. That
+is a WARN, `zone record was changed back since this service last changed it`. Two writers with
+different plans flap the record; turn one off.
+
+## Shadow report
+
+`GET /dns/api/shadow` and one log line per change say:
+
+- `zone`: what the last zone pass wrote (write mode) or would write (shadow mode);
+- `answers`: every known name whose answer differs from the edges'. The overlay view is compared
+  with `<env>-qits-edge-overlay:53`, the tunnel view with `<env>-qits-edge-private:5300` (the
+  private edge's tunnel view), every minute. An edge whose VIP is not known is skipped. Once an
+  edge forwards to qits-dns, its comparison is with qits-dns itself and always empty.
+
+An entry with `expected` is a known, accepted difference (today only the `public_name` host). The
+zone-writer cutover waits for a report with no entry without `expected`.
 
 ## Configuration
 

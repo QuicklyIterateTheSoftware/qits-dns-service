@@ -84,6 +84,8 @@ type Reconciler struct {
 	notes      map[string]string
 	collisions map[string]bool
 	invalid    map[string]bool
+	// made are the changes write passes made, and when (contested).
+	made map[string]time.Time
 }
 
 func (r *Reconciler) init() {
@@ -92,6 +94,7 @@ func (r *Reconciler) init() {
 		r.notes = map[string]string{}
 		r.collisions = map[string]bool{}
 		r.invalid = map[string]bool{}
+		r.made = map[string]time.Time{}
 		if r.Log == nil {
 			r.Log = slog.Default()
 		}
@@ -391,23 +394,39 @@ func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, seed 
 	return nil
 }
 
-// finish stores the pass's report and logs one line per change.
+// finish stores the pass's report and logs one line per change. In shadow
+// mode every line says that nothing was written. In write mode a change that
+// repeats one the previous write pass made means something put the record
+// back in between: another writer. That is a WARN.
 func (r *Reconciler) finish(zone *recorder, seed bool) {
 	rep := zone.report
 	rep.Seed, rep.At = seed, time.Now().UTC()
 	rep.Mode = "shadow"
-	verb := "would"
 	if r.Write {
-		rep.Mode, verb = "write", "did"
+		rep.Mode = "write"
+	}
+	say := func(action string, c Change, args ...any) {
+		args = append([]any{"name", c.Name, "type", c.Type}, args...)
+		if c.Expected != "" {
+			args = append(args, "expected", c.Expected)
+		}
+		if r.Write {
+			r.Log.Info("zone record "+action+"d", args...)
+		} else {
+			r.Log.Info("zone record would "+action+" (shadow, nothing written)", args...)
+		}
 	}
 	for _, c := range rep.Create {
-		r.Log.Info("zone record "+verb+" create", "name", c.Name, "type", c.Type, "values", c.Values, "exposure", c.Exposure)
+		say("create", c, "values", c.Values, "exposure", c.Exposure)
 	}
 	for _, c := range rep.Set {
-		r.Log.Info("zone record "+verb+" set", "name", c.Name, "type", c.Type, "values", c.Values, "exposure", c.Exposure, "ttl", c.TTL)
+		say("update", c, "values", c.Values, "exposure", c.Exposure, "ttl", c.TTL)
 	}
 	for _, c := range rep.Delete {
-		r.Log.Info("zone record "+verb+" delete", "name", c.Name, "type", c.Type)
+		say("delete", c)
+	}
+	if r.Write {
+		r.contested(rep)
 	}
 	if rep.Create == nil {
 		rep.Create = []Change{}
@@ -421,6 +440,39 @@ func (r *Reconciler) finish(zone *recorder, seed bool) {
 	r.mu.Lock()
 	r.last = rep
 	r.mu.Unlock()
+}
+
+// ContestWindow is how long a change is remembered: making it again within
+// the window means something put the record back in between.
+const ContestWindow = time.Hour
+
+// contested warns for each change a write pass within ContestWindow made
+// too: the record was put back in between, so another process writes the
+// zone (the private edge, while its writer is on).
+func (r *Reconciler) contested(rep Report) {
+	now := rep.At
+	for key, at := range r.made {
+		if now.Sub(at) > ContestWindow {
+			delete(r.made, key)
+		}
+	}
+	add := func(action string, c Change) {
+		key := action + " " + c.Name + " " + c.Type + " " + strings.Join(c.Values, ",")
+		if _, ok := r.made[key]; ok {
+			r.Log.Warn("zone record was changed back since this service last changed it: another process writes the zone, unless the plan itself moved back. Turn the other writer off (QITS_EDGE_DNS_RECORDS_ENABLED=false on qits-edge-private) or set QITS_DNS_ZONE_MODE=shadow here",
+				"action", action, "name", c.Name, "type", c.Type, "values", c.Values)
+		}
+		r.made[key] = now
+	}
+	for _, c := range rep.Create {
+		add("create", c)
+	}
+	for _, c := range rep.Set {
+		add("update", c)
+	}
+	for _, c := range rep.Delete {
+		add("delete", c)
+	}
 }
 
 // pass is one pass's writes and what they did.
@@ -479,7 +531,11 @@ func (p *pass) write(ctx context.Context, w Want) outcome {
 		return failed
 	}
 	if len(old) > 0 {
-		p.r.Log.Info("zone record switched type: deleted and re-created back to back", "name", w.Name, "from", strings.Join(old, "+"), "to", w.Type)
+		if p.r.Write {
+			p.r.Log.Info("zone record switched type: deleted and re-created back to back", "name", w.Name, "from", strings.Join(old, "+"), "to", w.Type)
+		} else {
+			p.r.Log.Info("zone record would switch type (shadow, nothing written): a delete and a create back to back", "name", w.Name, "from", strings.Join(old, "+"), "to", w.Type)
+		}
 	}
 	return inPlace
 }

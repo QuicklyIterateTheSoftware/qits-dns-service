@@ -775,3 +775,57 @@ func TestAPublicNameOfAPrivateDeploymentIsACNAME(t *testing.T) {
 	h.pass(t)
 	equal(t, []string{"create public.qits CNAME " + target}, h.zone.writes)
 }
+
+// The live case of 2026-12-07: the edge holds public.qits as a private A,
+// qits-dns wants the public CNAME. In shadow every log line says nothing was
+// written, and both entries of the report are marked expected.
+func TestShadowNeverLogsAsIfItHadWrittenAndMarksAPublicNameExpected(t *testing.T) {
+	h := newHarness()
+	var logs strings.Builder
+	h.r.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	h.r.Write = false
+	h.estate.node = []string{nodeIP}
+	h.estate.deployments = []records.Deployment{
+		{Environment: "dev", Application: "qits-public", Host: "public", Exposure: "private", PublicName: true},
+	}
+	h.zone.put("node", "A", 60, Public, nodeIP)
+	h.zone.put("@", "A", 60, Public, nodeIP)
+	h.zone.put("qits", "CNAME", 60, Public, target)
+	converged(h.zone)
+	h.zone.put("public.qits", "A", 60, Private, tunnel)
+	h.pass(t)
+	equal(t, nil, h.zone.writes, "shadow never writes")
+	rep := h.r.Last()
+	if len(rep.Create) != 1 || rep.Create[0].Expected != records.ExpectedPublicName ||
+		len(rep.Delete) != 1 || rep.Delete[0].Expected != records.ExpectedPublicName {
+		t.Fatalf("%+v", rep)
+	}
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("one line for the switch, one per change:\n%s", logs.String())
+	}
+	for _, line := range lines {
+		if !strings.Contains(line, "nothing written") || strings.Contains(line, "switched") || strings.Contains(line, "created") || strings.Contains(line, "deleted") {
+			t.Fatalf("a shadow line reads like a write: %s", line)
+		}
+	}
+}
+
+// Two writers: the edge puts back what qits-dns changed. The second pass
+// repeats the change, and says another process writes the zone.
+func TestAChangePutBackBetweenTwoWritePassesIsAWARN(t *testing.T) {
+	h := newHarness()
+	var logs strings.Builder
+	h.r.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	h.estate.withdraw("dev", "qits-ci", "ci", "private")
+	h.pass(t)
+	h.pass(t)
+	if strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("a converged zone is no contest:\n%s", logs.String())
+	}
+	delete(h.zone.rrsets, "ci.qits/A") // the other writer
+	h.pass(t)
+	if !strings.Contains(logs.String(), "level=WARN msg=\"zone record was changed back since this service last changed it") {
+		t.Fatalf("no WARN:\n%s", logs.String())
+	}
+}

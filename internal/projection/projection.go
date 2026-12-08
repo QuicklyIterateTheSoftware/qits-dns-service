@@ -119,9 +119,12 @@ func (p *Projection) Deployment(ctx context.Context, f eventstream.Frame) error 
 		Exposure:    orDefault(e.Exposure, records.Public),
 		Ingress:     orDefault(e.Ingress, "edge"),
 		PublicName:  e.PublicName != nil && *e.PublicName,
-		Routed:      len(e.Endpoints) > 0,
-		EventID:     f.ID,
-		FinishedAt:  pgtype.Timestamptz{Time: at, Valid: true},
+		// A public_name deployment (qits-public) is a name even with no
+		// endpoint: once isolated (qits-3523) no edge routes to it, yet
+		// public.qits.<domain> must stay in the zone.
+		Routed:     len(e.Endpoints) > 0 || (e.PublicName != nil && *e.PublicName),
+		EventID:    f.ID,
+		FinishedAt: pgtype.Timestamptz{Time: at, Valid: true},
 	})
 	if err != nil {
 		return err

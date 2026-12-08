@@ -3,12 +3,16 @@ package projection_test
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"os"
 	"slices"
 	"testing"
 
+	"github.com/miekg/dns"
+
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
+	"qits.wohlben.eu/qits-dns-service/internal/responder"
 	"qits.wohlben.eu/qits-dns-service/internal/testkit"
 	"qits.wohlben.eu/qits-eventstream-golib"
 )
@@ -148,4 +152,41 @@ func maps(a, b map[string]bool) bool {
 		}
 	}
 	return true
+}
+
+// qits-3523: an isolated qits-public declares public_name and no route, so
+// its DeploymentActive has no endpoint. Its host keeps its name in the
+// public zone and answers the node in both views; another deployment with
+// no endpoint still gets no name.
+func TestAPublicNameWithNoEndpointKeepsItsName(t *testing.T) {
+	p := &projection.Projection{DB: testkit.Database(t), Log: testkit.Logger()}
+	replay(t, p, []eventstream.Frame{
+		{ID: "1", Name: "DeploymentActive", Payload: `{"applicationName":"qits-public","environmentName":"dev","browserHost":"public","exposure":"isolated","publicName":true,"finishedAt":"2026-12-08T00:00:00Z","endpoints":[]}`},
+		{ID: "2", Name: "DeploymentActive", Payload: `{"applicationName":"qits-quiet","environmentName":"dev","browserHost":"quiet","exposure":"private","finishedAt":"2026-12-08T00:00:00Z","endpoints":[]}`},
+	})
+	snap, err := p.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Deployments) != 1 || snap.Deployments[0].Application != "qits-public" || snap.Deployments[0].Class() != records.Public {
+		t.Fatalf("%+v", snap.Deployments)
+	}
+	m := records.Build(records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev",
+		Projects: map[string]bool{"qits": false}, Deployments: snap.Deployments}, nil)
+	n, ok := m.Lookup("public.qits.wohlben.eu")
+	if !ok || n.Exposure != records.Public {
+		t.Fatalf("public.qits: %+v %v", n, ok)
+	}
+	if _, ok := m.Lookup("quiet.qits.wohlben.eu"); ok {
+		t.Fatal("a deployment with no endpoint and no public name got a name")
+	}
+	c := &responder.Current{Model: m, Authoritative: true,
+		Node: []netip.Addr{netip.MustParseAddr("46.224.171.33")}, Tunnel: netip.MustParseAddr("100.96.0.1"),
+		VIP: func(string) (string, bool) { return "", false }}
+	for _, view := range []responder.View{responder.Overlay, responder.Tunnel} {
+		ans := c.Ask(view, "public.qits.wohlben.eu.", dns.TypeA)
+		if ans.Rcode != dns.RcodeSuccess || len(ans.A) != 1 || ans.A[0].String() != "46.224.171.33" {
+			t.Errorf("%s view: %+v", view, ans)
+		}
+	}
 }

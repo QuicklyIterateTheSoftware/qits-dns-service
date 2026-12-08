@@ -188,12 +188,11 @@ func deployer(t *testing.T) (*testkit.Idp, string, string) {
 	} {
 		t.Setenv(k, v)
 	}
-	// qits-certificates is out of reach, and its fetch spends no grant at
-	// the fake idp: the counts below are the gate's.
-	before := certificatesAPI
-	certificatesAPI = tlscert.Options{URL: "https://127.0.0.1:1/certificates/api/public-certificate",
-		AllowedHosts: []string{"https://127.0.0.1:1"}, Tokens: fixedToken("t")}
-	t.Cleanup(func() { certificatesAPI = before })
+	// qits-certificates is at an address that may not get the bearer, so
+	// its fetch fails before a grant at the fake idp: the counts below are
+	// the gate's.
+	t.Setenv(tlscert.EnvURL, "https://127.0.0.1:1/certificates/api/public-certificate")
+	t.Setenv(tlscert.EnvAllowedHosts, "")
 	return idp, overlay, tunnel
 }
 
@@ -485,7 +484,11 @@ func TestRunRefusesToStart(t *testing.T) {
 		{"a pair that does not load", func(t *testing.T) map[string]string {
 			crt, _ := certificate(t)
 			return map[string]string{"QITS_TLS_CERT_FILE": crt, "QITS_TLS_KEY_FILE": crt}
-		}, "tlsserve"},
+		}, "not a usable certificate pair"},
+		{"a certificate file that cannot be read", func(t *testing.T) map[string]string {
+			_, key := certificate(t)
+			return map[string]string{"QITS_TLS_CERT_FILE": filepath.Join(t.TempDir(), "none"), "QITS_TLS_KEY_FILE": key}
+		}, "QITS_TLS_CERT_FILE"},
 		{"no idp client", func(*testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_IDP_CLIENT_ID": ""}
 		}, auth.ErrNotConfigured.Error()},

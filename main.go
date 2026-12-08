@@ -235,16 +235,8 @@ func certificateFromEnv(cfg config.Config, tokens tlscert.TokenSource) (*tlscert
 	if !cfg.Ingress.TLS {
 		return nil, nil
 	}
-	opts := certificatesAPI
-	if opts.Tokens == nil {
-		opts.Tokens = tokens
-	}
-	return internalcert.FromEnv(opts)
+	return internalcert.FromEnv(tlscert.Options{Tokens: tokens})
 }
-
-// certificatesAPI is how the holder reaches qits-certificates: the library's
-// defaults and the service's bearer. Tests point it at a fake.
-var certificatesAPI tlscert.Options
 
 // listeners are the projection's durable listeners and, with a certificate,
 // the holder's.

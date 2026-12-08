@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-dns-service/internal/api"
 	"qits.wohlben.eu/qits-dns-service/internal/config"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
+	"qits.wohlben.eu/qits-dns-service/internal/ingress"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/resolve"
 	"qits.wohlben.eu/qits-dns-service/internal/responder"
@@ -33,6 +34,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
+	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
 )
 
 // Publisher names this service on the events it would publish: its
@@ -44,17 +46,24 @@ const Publisher = "qits-dns"
 const ZoneLock = "qits-dns:zone"
 
 func main() {
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	err := run(ctx, nil)
+	stop()
+	if err != nil {
 		slog.Error("qits-dns-service stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+// run serves until ctx ends, configured from the environment. listening,
+// when set, is told the HTTP addresses: plain, and TLS (nil without a
+// certificate).
+func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	certificate, err := certificateFromEnv(cfg)
 	if err != nil {
 		return err
 	}
@@ -166,24 +175,67 @@ func run() error {
 	probes.AddReadiness("eventstream database", esdb.Ping)
 	probes.AddReadiness("eventstream catch-up", bus.Ready)
 
+	validator := auth.NewValidator()
 	deps := &api.Deps{
 		Engine: eng, Reconciler: reconciler, DB: pool,
-		Middleware: auth.NewValidator().Middleware,
+		Middleware: validator.Middleware,
 		ZoneMode:   cfg.ZoneMode, Log: log,
 	}
-	srv := &http.Server{Addr: cfg.Addr, Handler: server.New(deps, &probes), ReadHeaderTimeout: 30 * time.Second}
-	errs := make(chan error, 1)
-	go func() { errs <- srv.ListenAndServe() }()
-	log.Info("qits-dns-service listening", "addr", cfg.Addr, "overlay", cfg.OverlayListen, "tunnel", cfg.TunnelListen,
-		"zone", cfg.Domain, "zoneMode", cfg.ZoneMode, "upstreams", upstreams)
-	select {
-	case err := <-errs:
+	handler := ingress.Wrap(server.New(deps, &probes), ingressOptions(cfg, certificate, validator, tokens, log))
+	plain, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
 		return err
-	case <-ctx.Done():
 	}
-	stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return srv.Shutdown(stopCtx)
+	opts := tlsserve.Options{
+		PlainListener: plain,
+		Log:           log,
+		// The drain the service had before tlsserve.
+		Linger: 30 * time.Second,
+		// Without a certificate the service stops as it did before: no
+		// delay. With one, tlsserve's 5 s, so pooled clients move on.
+		ShutdownDelay: -1,
+	}
+	var secure net.Addr
+	if certificate != nil {
+		tl, err := net.Listen("tcp", cfg.TLSAddr)
+		if err != nil {
+			plain.Close()
+			return err
+		}
+		opts.Source, opts.TLSListener, opts.ShutdownDelay, secure = certificate, tl, 0, tl.Addr()
+	}
+	log.Info("qits-dns-service listening", "addr", plain.Addr().String(), "tls", secure != nil,
+		"gate", certificate != nil && cfg.Ingress.Gate, "overlay", cfg.OverlayListen, "tunnel", cfg.TunnelListen,
+		"zone", cfg.Domain, "zoneMode", cfg.ZoneMode, "upstreams", upstreams)
+	if listening != nil {
+		listening(plain.Addr(), secure)
+	}
+	return tlsserve.Serve(ctx, handler, opts)
+}
+
+// certificateFromEnv is the certificate the deployer hands over for
+// `tls: wildcard` (QITS_TLS_CERT_FILE, QITS_TLS_KEY_FILE), or nil: none set,
+// or direct ingress turned off with QITS_INGRESS_TLS_ENABLED=false. One file
+// without the other, or a pair that does not load, refuses to start.
+func certificateFromEnv(cfg config.Config) (*tlsserve.Files, error) {
+	if !cfg.Ingress.TLS {
+		return nil, nil
+	}
+	return tlsserve.FileSourceFromEnv()
+}
+
+// ingressOptions: with a certificate, the gate (unless turned off) and CORS
+// (unless turned off); without one, nothing, as before qits-3260.
+func ingressOptions(cfg config.Config, certificate *tlsserve.Files, validator *auth.Validator,
+	tokens *auth.ClientCredentials, log *slog.Logger) ingress.Options {
+	if certificate == nil {
+		return ingress.Options{}
+	}
+	o := ingress.Options{CORS: cfg.Ingress.CORS, Domain: cfg.Domain}
+	if cfg.Ingress.Gate {
+		o.Gate = &auth.Normalizer{Validator: validator, Client: tokens, Domain: cfg.Domain, Log: log}
+	}
+	return o
 }
 
 // bearer is the zone calls' bearer: the Hetzner token in

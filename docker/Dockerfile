@@ -48,10 +48,11 @@ WORKDIR /work
 
 COPY --from=build --chown=1001:root /out/qits-dns-service /work/qits-dns-service
 
-# 8080: the REST API and health. 53 and 5300, UDP and TCP: the overlay and the tunnel view. Port 53
-# as user 1001 relies on docker setting net.ipv4.ip_unprivileged_port_start=0 in the container's
-# network namespace, which it does by default.
+# 8080: the REST API and health. 443: the same over TLS of its own, when the deployer hands over a
+# certificate (`tls: wildcard`, qits-3260). 53 and 5300, UDP and TCP: the overlay and the tunnel
+# view. Ports 53 and 443 as user 1001 rely on docker setting net.ipv4.ip_unprivileged_port_start=0
+# in the container's network namespace, which it does by default.
 ENV HOME=/tmp
-EXPOSE 8080 53/udp 53/tcp 5300/udp 5300/tcp
+EXPOSE 8080 443 53/udp 53/tcp 5300/udp 5300/tcp
 USER 1001
 ENTRYPOINT ["/work/qits-dns-service"]

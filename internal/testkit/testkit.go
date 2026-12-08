@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,11 +51,35 @@ func Logger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// Idp is a fake qits-idp: discovery and JWKS, and Mint for bearers.
+// Idp is a fake qits-idp: discovery and JWKS, and Mint for bearers. For
+// the gate (qits-3260) it also has the client-credentials grant, which
+// accepts only GrantClient, and token introspection, which answers only the
+// service's own client (OwnClient) and knows only LiveToken. Every
+// credential is judged here: there is no bypass.
 type Idp struct {
 	URL string
 	key *rsa.PrivateKey
+	// Grants and Introspections count the calls to those two APIs; Grants
+	// leaves out the service's own client.
+	Grants, Introspections atomic.Int32
+	srv                    *httptest.Server
 }
+
+// Close stops the fake idp before the test ends: idp out of reach.
+func (i *Idp) Close() { i.srv.Close() }
+
+// The credentials the fake idp knows for the gate.
+const (
+	// GrantClientID and GrantClientSecret are a client pair: the grant
+	// answers a qits:system JWT for them.
+	GrantClientID, GrantClientSecret = "ci-client", "ci-secret"
+	// OwnClientID and OwnClientSecret are the service's own idp client, the
+	// only one allowed to introspect.
+	OwnClientID, OwnClientSecret = "dev-qits-dns", "secret"
+	// LiveToken is the one qits_tok_ value introspection knows. It stands
+	// for a qits:agent JWT, as an agent container's QITS_TOKEN does.
+	LiveToken = "qits_tok_live"
+)
 
 // NewIdp starts a fake idp for the test.
 func NewIdp(t testing.TB) *Idp {
@@ -67,6 +92,7 @@ func NewIdp(t testing.TB) *Idp {
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	idp.srv = srv
 	idp.URL = srv.URL + "/idp"
 	mux.HandleFunc("GET /idp/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": idp.URL, "jwks_uri": idp.URL + "/jwks"})
@@ -79,23 +105,62 @@ func NewIdp(t testing.TB) *Idp {
 			"e": base64.RawURLEncoding.EncodeToString(e),
 		}}})
 	})
+	mux.HandleFunc("POST /idp/token", func(w http.ResponseWriter, r *http.Request) {
+		id, secret, _ := r.BasicAuth()
+		if id == OwnClientID && secret == OwnClientSecret {
+			// The service's own bearer (the zone calls): not a caller's grant.
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": idp.mint(auth.RoleSystem), "token_type": "Bearer", "expires_in": 3600})
+			return
+		}
+		idp.Grants.Add(1)
+		if r.FormValue("grant_type") != "client_credentials" || id != GrantClientID || secret != GrantClientSecret {
+			http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": idp.mint(auth.RoleSystem), "token_type": "Bearer", "expires_in": 3600})
+	})
+	mux.HandleFunc("POST /idp/api/tokens/introspect", func(w http.ResponseWriter, r *http.Request) {
+		idp.Introspections.Add(1)
+		id, secret, _ := r.BasicAuth()
+		if id != OwnClientID || secret != OwnClientSecret {
+			http.Error(w, "not your API", http.StatusUnauthorized)
+			return
+		}
+		var in struct{ Token string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if in.Token != LiveToken {
+			http.Error(w, "unknown token", http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"accessToken": idp.mint(auth.RoleAgent), "expiresIn": 3600})
+	})
 	return idp
 }
 
 // Mint returns a bearer with roles.
 func (i *Idp) Mint(t testing.TB, roles ...string) string {
 	t.Helper()
+	s, err := i.sign(roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// mint signs a bearer with roles; the idp's own handlers use it.
+func (i *Idp) mint(roles ...string) string {
+	s, _ := i.sign(roles)
+	return s
+}
+
+func (i *Idp) sign(roles []string) (string, error) {
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
 		"iss": i.URL, "aud": auth.Audience, "sub": "test-subject",
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(),
 		"groups": roles,
 	})
 	tok.Header["kid"] = "k1"
-	s, err := tok.SignedString(i.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return tok.SignedString(i.key)
 }
 
 // Database returns a pool on a fresh schema of the package's embedded

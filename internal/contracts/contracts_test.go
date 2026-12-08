@@ -63,11 +63,14 @@ func listeners() []contracts.CatchUpListener {
 }
 
 // ownPacts are this service's calls to other services, all made by the
-// platform libraries: the idp calls of auth, and the bus's publish and the
-// three durable listeners' catch-up reads.
+// platform libraries: the idp calls of auth (with the gate's grant and
+// introspection, qits-3260), and the bus's publish and the three durable
+// listeners' catch-up reads.
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	return []contracts.ConsumerPact{
-		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint}),
+		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint,
+			// The gate (qits-3260): a caller's client pair, and a qits_tok_ value.
+			Grant: auth.PactGrant, IntrospectToken: auth.PactIntrospectToken}),
 		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
 			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody,
 			Newest: eventstream.PactNewest, After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,

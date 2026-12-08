@@ -29,7 +29,7 @@ func TestTheDeploymentKeepsTheVIPStable(t *testing.T) {
 		}
 	}
 	for k, want := range map[string]string{"dns_resolver": "true", "exposure": "private", "update_order": "start-first",
-		"replicas": "2", "application": "qits-dns"} {
+		"replicas": "2", "application": "qits-dns", "tls": "wildcard", "certificate_reload": "restart"} {
 		if keys[k] != want {
 			t.Errorf("deployments.yml %s is %q, want %q", k, keys[k], want)
 		}

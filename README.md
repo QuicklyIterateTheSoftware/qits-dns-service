@@ -53,6 +53,33 @@ All need an idp bearer. `qits:system` is admitted to every one.
 | `GET /dns/q/health/live`, `/ready`      | none                     | Live: sockets bound, projection read. Ready adds the databases and the event catch-up |
 | `GET /dns/q/openapi`                    | none                     | `docs/openapi.yml`                                  |
 
+## Direct ingress (qits-3260)
+
+With `tls: wildcard` in `.config/qits/deployments.yml` the deployer hands the service the platform
+certificate (`QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`) and its names (`QITS_SERVED_HOSTS`). With
+both files set, the HTTP API gets what the edge did in front of it (qits-integrations-golib
+`tlsserve`, `auth.Normalizer`, `cors`; `internal/ingress`):
+
+- **TLS on 443**, HTTP/2 offered. A TLS request for a name not in `QITS_SERVED_HOSTS` gets 421.
+  Port 8080 stays and serves everything: the edge still proxies there until `ingress: direct`.
+- **The gate**, on 443 and on 8080. Bearer JWT is checked offline; Bearer or Basic `qits_tok_` is
+  introspected at idp with the service's own client; a Basic client id and secret is spent at idp.
+  Each arrives at the routes as `Authorization: Bearer <JWT>`, and the roles under "Routes" still
+  apply. A refusal is 401 with a Bearer and a Basic challenge; idp out of reach is 503 with
+  `Retry-After`.
+- **Open without a credential**, as today: `/dns/q/health`, `/dns/q/health/live`,
+  `/dns/q/health/ready` and `/dns/q/openapi` (exact paths). A credential that is presented is
+  always checked.
+- **CORS** with the edge's rules; a preflight is answered before the gate.
+- **The DNS ports** (53 and 5300, UDP and TCP) are not HTTP and do not change: no TLS, no gate.
+
+Without the certificate nothing of this is on, and the service behaves as before. A missing idp
+client still stops the start, as does one certificate file without the other. Settings turn parts
+off without a release: `QITS_INGRESS_TLS_ENABLED=false` (all of it), `QITS_INGRESS_AUTH_ENABLED=false`
+(the gate), `QITS_INGRESS_CORS_ENABLED=false`. `ingress_test.go` runs the whole service from its
+environment and takes each caller's credential through the gate on both ports, and asks both DNS
+views on UDP and TCP with the gate on.
+
 ## Events
 
 It consumes, through local DTOs, from the epoch: `DeploymentActive` (`dns.deployment-active`),
@@ -104,6 +131,9 @@ zone-writer cutover waits for a report with no entry without `expected`.
 | `QITS_DNS_HETZNER_API_URL`     | `http://<env>-qits-egress:8081/hetzner/v1/`  | The RRSet API |
 | `QITS_DNS_HETZNER_TOKEN_FILE`  | (none)                                       | Direct mode (the seed): a Hetzner token instead of the idp bearer |
 | `QITS_DNS_DB_RETRY_DEADLINE`   | `15s`                                        | How long a query waits for Postgres |
+| `QITS_HTTP_ADDR`, `QITS_HTTPS_ADDR` | `:8080`, `:443`                         | The plain and the TLS listen address |
+| `QITS_TLS_CERT_FILE`, `QITS_TLS_KEY_FILE`, `QITS_SERVED_HOSTS` | (none)            | Set by the deployer for `tls: wildcard`: see "Direct ingress" |
+| `QITS_INGRESS_TLS_ENABLED`, `_AUTH_ENABLED`, `_CORS_ENABLED` | `true`              | Turn parts of direct ingress off |
 
 The idp client, the database and the eventstream database come from the deployer's resources
 (`.config/qits/deployments.yml`). The Hetzner grant is `.config/qits/egress.yml`.

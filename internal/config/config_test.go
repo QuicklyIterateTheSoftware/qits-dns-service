@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestTheZoneModeIsShadowUnlessWriteIsStated(t *testing.T) {
 	t.Setenv("QITS_DOMAIN", "Wohlben.EU.")
@@ -24,5 +27,32 @@ func TestTheZoneModeIsShadowUnlessWriteIsStated(t *testing.T) {
 	t.Setenv("QITS_DNS_TUNNEL_ADDRESS", "fd00::1")
 	if _, err := Load(); err == nil {
 		t.Fatal("the tunnel address is IPv4")
+	}
+}
+
+// Direct ingress (qits-3260): on by default, each part a setting; a value
+// that is not a boolean refuses to start.
+func TestTheIngressSettings(t *testing.T) {
+	t.Setenv("QITS_DOMAIN", "wohlben.eu")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Addr != ":8080" || c.TLSAddr != ":443" || c.Ingress != (Ingress{TLS: true, Gate: true, CORS: true}) {
+		t.Fatalf("%+v", c)
+	}
+	t.Setenv("QITS_HTTPS_ADDR", ":9443")
+	for _, k := range []string{"QITS_INGRESS_TLS_ENABLED", "QITS_INGRESS_AUTH_ENABLED", "QITS_INGRESS_CORS_ENABLED"} {
+		t.Setenv(k, "false")
+	}
+	if c, err := Load(); err != nil || c.TLSAddr != ":9443" || c.Ingress != (Ingress{}) {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for _, k := range []string{"QITS_INGRESS_TLS_ENABLED", "QITS_INGRESS_AUTH_ENABLED", "QITS_INGRESS_CORS_ENABLED"} {
+		t.Setenv(k, "off-ish")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), k) {
+			t.Fatalf("%s: %v", k, err)
+		}
+		t.Setenv(k, "")
 	}
 }

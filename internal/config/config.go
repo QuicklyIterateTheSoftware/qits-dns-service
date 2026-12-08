@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,6 +24,12 @@ const (
 type Config struct {
 	// Addr is where the HTTP server listens (QITS_HTTP_ADDR, default :8080).
 	Addr string
+	// TLSAddr is where the HTTPS server listens when the deployer hands over
+	// a certificate (QITS_HTTPS_ADDR, default :443).
+	TLSAddr string
+	// Ingress says which parts of direct ingress (qits-3260) are on when the
+	// deployer hands over a certificate.
+	Ingress Ingress
 	// Domain is the zone, QITS_DOMAIN, lower case and without a trailing
 	// dot. Required.
 	Domain string
@@ -67,11 +74,29 @@ type Config struct {
 	DBRetryDeadline time.Duration
 }
 
+// Ingress are the switches of direct ingress (qits-3260). They act only
+// when the deployer sets QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE
+// (`tls: wildcard`): without the certificate nothing of direct ingress is on,
+// whatever they say. Each is a setting, so it can be turned off without a
+// release (`qits deployments settings set`). The DNS ports are never part of
+// it.
+type Ingress struct {
+	// TLS: false keeps all of direct ingress off, the certificate
+	// notwithstanding (QITS_INGRESS_TLS_ENABLED, default true).
+	TLS bool
+	// Gate: the credential check in front of the HTTP API, on both ports
+	// (QITS_INGRESS_AUTH_ENABLED, default true).
+	Gate bool
+	// CORS: the edge's CORS rules (QITS_INGRESS_CORS_ENABLED, default true).
+	CORS bool
+}
+
 // Load reads the configuration from the environment.
 func Load() (Config, error) {
 	env := get("QITS_ENVIRONMENT", "dev")
 	c := Config{
 		Addr:             get("QITS_HTTP_ADDR", ":8080"),
+		TLSAddr:          get("QITS_HTTPS_ADDR", ":443"),
 		Domain:           Domain(os.Getenv("QITS_DOMAIN")),
 		Environment:      env,
 		ZoneMode:         strings.ToLower(get("QITS_DNS_ZONE_MODE", Shadow)),
@@ -102,6 +127,15 @@ func Load() (Config, error) {
 	if c.DBRetryDeadline, err = duration("QITS_DNS_DB_RETRY_DEADLINE", 15*time.Second); err != nil {
 		return c, err
 	}
+	if c.Ingress.TLS, err = boolean("QITS_INGRESS_TLS_ENABLED", true); err != nil {
+		return c, err
+	}
+	if c.Ingress.Gate, err = boolean("QITS_INGRESS_AUTH_ENABLED", true); err != nil {
+		return c, err
+	}
+	if c.Ingress.CORS, err = boolean("QITS_INGRESS_CORS_ENABLED", true); err != nil {
+		return c, err
+	}
 	return c, nil
 }
 
@@ -128,6 +162,18 @@ func duration(name string, def time.Duration) (time.Duration, error) {
 		return def, fmt.Errorf("%s: %q is not a positive duration such as 2s", name, v)
 	}
 	return d, nil
+}
+
+func boolean(name string, def bool) (bool, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def, fmt.Errorf("%s: %q is neither true nor false", name, v)
+	}
+	return b, nil
 }
 
 func list(v string) []string {

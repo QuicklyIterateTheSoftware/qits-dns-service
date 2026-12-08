@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"testing"
 
+	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
 	"qits.wohlben.eu/qits-dns-service/internal/api"
+	"qits.wohlben.eu/qits-dns-service/internal/certificate"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/testkit"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
@@ -16,6 +18,7 @@ import (
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
@@ -59,7 +62,8 @@ func listeners() []contracts.CatchUpListener {
 	for _, l := range (&projection.Projection{}).Listeners() {
 		out = append(out, contracts.CatchUpListener{ConsumerID: l.ConsumerID, Names: l.Names, ReplayFromEpoch: l.ReplayFromEpoch})
 	}
-	return out
+	// The certificate held in memory (qits-3258).
+	return append(out, contracts.CatchUpListener{ConsumerID: certificate.ListenerID, Names: certificate.Events})
 }
 
 // ownPacts are this service's calls to other services, all made by the
@@ -76,6 +80,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Newest: eventstream.PactNewest, After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
 			Listeners: listeners(),
 		}),
+		// The certificate held in memory (qits-3258).
+		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch}),
 	}
 }
 

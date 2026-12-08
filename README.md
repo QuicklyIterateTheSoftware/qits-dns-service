@@ -62,6 +62,12 @@ both files set, the HTTP API gets what the edge did in front of it (qits-integra
 
 - **TLS on 443**, HTTP/2 offered. A TLS request for a name not in `QITS_SERVED_HOSTS` gets 421.
   Port 8080 stays and serves everything: the edge still proxies there until `ingress: direct`.
+- **The certificate in memory** (qits-3258, `certificate_reload: memory`, `internal/certificate`):
+  the service starts from the deployer's files, so it starts before qits-certificates on a cold
+  boot. Then qits-integrations-golib `tlscert` fetches each new certificate from qits-certificates
+  with the service's bearer (on `CertificateIssued` and `CertificateExpiring`, and 7 days before the
+  held one ends) and serves it on the next handshake, with no redeploy. A new certificate that covers
+  no served name the held one lacks is ignored. Readiness check `public-certificate`.
 - **The gate**, on 443 and on 8080. Bearer JWT is checked offline; Bearer or Basic `qits_tok_` is
   introspected at idp with the service's own client; a Basic client id and secret is spent at idp.
   Each arrives at the routes as `Authorization: Bearer <JWT>`, and the roles under "Routes" still

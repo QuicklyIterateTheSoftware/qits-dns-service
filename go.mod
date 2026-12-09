@@ -7,10 +7,10 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/miekg/dns v1.1.73
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261208.92232
-	qits.wohlben.eu/qits-events-golden-masters v0.20261205.183202
+	qits.wohlben.eu/qits-events-golden-masters v0.20261209.64517
 	qits.wohlben.eu/qits-eventstream-golib v0.20261207.155929
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261208.153828
-	qits.wohlben.eu/qits-integrations-golib v0.20261208.184252
+	qits.wohlben.eu/qits-integrations-golib v0.20261208.213217
 )
 
 require (

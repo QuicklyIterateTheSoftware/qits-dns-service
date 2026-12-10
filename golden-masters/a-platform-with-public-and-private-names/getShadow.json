@@ -6,7 +6,7 @@
         "name": "ci.qits",
         "type": "A",
         "values": [
-          "100.96.0.1"
+          "10.231.0.3"
         ],
         "exposure": "private"
       },
@@ -32,8 +32,7 @@
         "values": [
           "node.wohlben.eu."
         ],
-        "exposure": "public",
-        "expected": "public_name: the edges do not know the key and serve this host as a private name; qits-dns serves it as public, as the reconciliation of 2026-12-06 decides"
+        "exposure": "public"
       },
       {
         "name": "registry.qits",
@@ -64,8 +63,7 @@
     "delete": [
       {
         "name": "public.qits",
-        "type": "A",
-        "expected": "public_name: the edges do not know the key and serve this host as a private name; qits-dns serves it as public, as the reconciliation of 2026-12-06 decides"
+        "type": "A"
       },
       {
         "name": "retired.qits",
@@ -73,7 +71,5 @@
       }
     ]
   },
-  "answers": [],
-  "at": "2026-01-01T00:00:00Z",
-  "answersAt": null
+  "at": "2026-01-01T00:00:00Z"
 }

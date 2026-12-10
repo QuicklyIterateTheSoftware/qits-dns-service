@@ -11,7 +11,7 @@ host: dns
 # (tunnel view), UDP and TCP, are reached on the service VIP <env>-qits-dns; nothing is published.
 routes: /dns
 
-# PRIVATE: on qits-private only, served by the private edges.
+# PRIVATE: on qits-private only.
 exposure: private
 
 # LIVE, not ready: live is the sockets bound and the projection read. Ready also waits for the
@@ -30,8 +30,7 @@ memory: 128m
 # in QITS_TLS_CERT_FILE and QITS_TLS_KEY_FILE. With both set, the HTTP API is served with TLS on
 # 443 and checks every caller itself, on 443 and on 8080: Bearer JWT, Bearer or Basic qits_tok_, and
 # a Basic client id and secret, which it spends at idp. Health and the API document stay open
-# (README, "Direct ingress"). The DNS ports do not change. The edge still owns the name and proxies
-# to 8080 with a bearer, so callers see no change.
+# (README, "Direct ingress"). The DNS ports do not change.
 # Revert: delete these lines, or set QITS_INGRESS_TLS_ENABLED=false (all of it off) or
 # QITS_INGRESS_AUTH_ENABLED=false (the gate off) with `qits deployments settings set`.
 #
@@ -51,9 +50,11 @@ certificate_reload: memory
 # THE RESOLVER (qits-3256 B1): this service is never handed --dns, since it is the resolver.
 dns_resolver: true
 
-# The node address the zone and the answers name is the setting QITS_EDGE_DNS_NODE_ADDRESS of
-# qits-dns itself (`qits deployments settings set --application qits-dns`). A main application
-# cannot inherit settings: only a variant file may.
+# The node address the zone and the answers name is the setting QITS_DNS_NODE_ADDRESS of qits-dns
+# itself (`qits deployments settings set --application qits-dns --environment dev --key
+# QITS_DNS_NODE_ADDRESS`, the value on stdin). No default: without it no public record is written
+# and public names are SERVFAIL. Its old name QITS_EDGE_DNS_NODE_ADDRESS is read for one release
+# when the new one is empty (qits-3261).
 
 # The service's own database (the projection, the target overrides), the eventstream outbox's
 # database (the catch-up rows of its three listeners), and its own idp service client.

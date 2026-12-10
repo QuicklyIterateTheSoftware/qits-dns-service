@@ -33,21 +33,6 @@ from dns_project
 where present
 order by slug;
 
--- name: UpsertTunnel :execrows
-insert into dns_tunnel (application, tunnel_address, event_id, occurred_at)
-values (@application, @tunnel_address, @event_id, @occurred_at)
-on conflict (application) do update
-    set tunnel_address = excluded.tunnel_address,
-        event_id       = excluded.event_id,
-        occurred_at    = excluded.occurred_at
-    where (excluded.occurred_at, excluded.event_id) > (dns_tunnel.occurred_at, dns_tunnel.event_id);
-
--- name: NewestTunnel :one
-select tunnel_address
-from dns_tunnel
-order by occurred_at desc, event_id desc
-limit 1;
-
 -- name: ReachedHeadAt :one
 select reached_head_at from dns_state where id = 1;
 

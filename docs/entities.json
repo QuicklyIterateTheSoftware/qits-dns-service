@@ -58,16 +58,6 @@
           "cardinality": "single"
         }
       ]
-    },
-    {
-      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsTunnel",
-      "table": "dns_tunnel",
-      "marking": "projection",
-      "reason": null,
-      "projectionOf": "qits-edge:PrivateEdgeAnnounced",
-      "knownGap": null,
-      "dtos": [],
-      "operations": []
     }
   ]
 }

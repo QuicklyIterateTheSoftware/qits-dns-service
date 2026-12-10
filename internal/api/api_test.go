@@ -57,14 +57,18 @@ func answers(t *testing.T, env *testkit.Env, bearer, fqdn string) (string, strin
 	return "", ""
 }
 
-// qits-3256 A5: a target set through the API changes the answers within one
-// reload (5 s; here the engine is reloaded at once, as a poke does).
-func TestATargetSetThroughTheAPIChangesTheAnswers(t *testing.T) {
+// The target routes stay for the CLI (qits-3261), but a stored override
+// changes no answer: every private name answers its service.
+func TestATargetSetThroughTheAPIChangesNoAnswer(t *testing.T) {
 	env := start(t)
 	admin := env.Idp.Mint(t, "qits:admin")
-	if target, tunnel := answers(t, env, admin, "ci.qits.wohlben.eu"); target != "edge" || tunnel != "A 100.96.0.1" {
-		t.Fatal(target, tunnel)
+	check := func(when string) {
+		t.Helper()
+		if target, tunnel := answers(t, env, admin, "ci.qits.wohlben.eu"); target != "service" || tunnel != "A 10.231.0.7" {
+			t.Fatal(when, target, tunnel)
+		}
 	}
+	check("before")
 	res, body := env.Request(t, "PUT", "/dns/api/targets/qits-ci", admin, `{"target":"service","reason":"the edge is down"}`)
 	if res.StatusCode != http.StatusNoContent {
 		t.Fatal(res.StatusCode, body)
@@ -72,17 +76,13 @@ func TestATargetSetThroughTheAPIChangesTheAnswers(t *testing.T) {
 	if err := env.Engine.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if target, tunnel := answers(t, env, admin, "ci.qits.wohlben.eu"); target != "service" || tunnel != "A 10.231.0.7" {
-		t.Fatal(target, tunnel)
-	}
+	check("with an override")
 	res, _ = env.Request(t, "DELETE", "/dns/api/targets/qits-ci", admin, "")
 	if res.StatusCode != http.StatusNoContent {
 		t.Fatal(res.StatusCode)
 	}
 	_ = env.Engine.Reload(context.Background())
-	if target, _ := answers(t, env, admin, "ci.qits.wohlben.eu"); target != "edge" {
-		t.Fatal(target)
-	}
+	check("after")
 }
 
 func TestTheRolesAreChecked(t *testing.T) {
@@ -107,5 +107,31 @@ func TestTheRolesAreChecked(t *testing.T) {
 		if res, got := env.Request(t, tc.method, tc.path, tc.bearer, tc.body); res.StatusCode != tc.want {
 			t.Errorf("%s %s: %d %s, want %d", tc.method, tc.path, res.StatusCode, got, tc.want)
 		}
+	}
+}
+
+// The edges are gone (qits-3261): a target "edge" is refused, and the
+// shadow report has no comparison with them.
+func TestNoEdgeTargetAndNoEdgeComparison(t *testing.T) {
+	env := start(t)
+	system := env.Idp.Mint(t, "qits:system")
+	if res, body := env.Request(t, "PUT", "/dns/api/targets/qits-ci", system, `{"target":"edge","reason":"x"}`); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("target edge: %d %s", res.StatusCode, body)
+	}
+	res, body := env.Request(t, "GET", "/dns/api/shadow", system, "")
+	if res.StatusCode != http.StatusOK {
+		t.Fatal(res.StatusCode, body)
+	}
+	var shadow map[string]any
+	if err := json.Unmarshal([]byte(body), &shadow); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"answers", "answersAt"} {
+		if _, ok := shadow[key]; ok {
+			t.Errorf("the shadow report still has %q: %s", key, body)
+		}
+	}
+	if target, tunnel := answers(t, env, system, "ci.qits.wohlben.eu"); target != "service" || tunnel != "A 10.231.0.7" {
+		t.Fatal(target, tunnel)
 	}
 }

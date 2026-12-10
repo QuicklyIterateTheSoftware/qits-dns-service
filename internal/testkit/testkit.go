@@ -202,7 +202,7 @@ func Database(t testing.TB) *db.Pool {
 // Config is a test service's configuration.
 func Config() config.Config {
 	return config.Config{Domain: "wohlben.eu", Environment: "dev", ZoneMode: config.Shadow,
-		NodeAddress: []string{"46.224.171.33"}, TunnelAddress: "100.96.0.1"}
+		NodeAddress: []string{"46.224.171.33"}, NodeAddressSetting: config.NodeAddressKey}
 }
 
 // Env is a running service.
@@ -283,7 +283,7 @@ func (e *Env) Request(t testing.TB, method, path, bearer, body string) (*http.Re
 func (e *Env) Reset(t testing.TB) {
 	t.Helper()
 	_, err := e.DB.Exec(context.Background(),
-		"truncate dns_deployment, dns_project, dns_tunnel, dns_target; update dns_state set reached_head_at = null")
+		"truncate dns_deployment, dns_project, dns_target; update dns_state set reached_head_at = null")
 	if err != nil {
 		t.Fatal(err)
 	}

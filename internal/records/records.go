@@ -1,7 +1,7 @@
 // Package records is the record model (qits-3256 D3): one row per composed
 // name, built from the projection, with the class that decides every answer
-// in the zone and in both views. The composition is the edge's, ported
-// unchanged (HostRecords.publicNames and privateHosts, EnvironmentAuthority,
+// in the zone and in both views. The composition was ported from qits-edge
+// (HostRecords.publicNames and privateHosts, EnvironmentAuthority,
 // PlatformApps): <host>.[<env>.]<project>.<domain>, `landing` being the
 // project's door itself.
 package records
@@ -20,13 +20,12 @@ const (
 	Private = "private"
 )
 
-// The targets of a private name.
+// The targets: what a name answers (qits-3261: the edges are gone).
 const (
-	// TargetEdge answers the edge: the tunnel address on the tunnel, the
-	// overlay edge's VIP on the overlay. The default.
-	TargetEdge = "edge"
-	// TargetService answers the service's own VIP in both views
-	// (ingress: direct, or an override).
+	// TargetNode answers the node's public addresses: every public name.
+	TargetNode = "node"
+	// TargetService answers the service's own VIP in both views: every
+	// private name.
 	TargetService = "service"
 )
 
@@ -34,7 +33,6 @@ const (
 const (
 	SourcePlatform   = "platform"
 	SourceDeployment = "deployment"
-	SourceOverride   = "override"
 )
 
 // The kinds of name.
@@ -60,12 +58,13 @@ const Landing = "landing"
 // projection knows it, env-less (the edge's HostEnvironments.PLATFORM_PROJECT).
 const PlatformProject = "qits"
 
-// IngressDirect is the deployments.yml `ingress:` value that makes a private
-// name answer the service's own VIP.
-const IngressDirect = "direct"
+// retiredEdges are the retired edges (qits-3261). Their last DeploymentActive
+// stays in the event log, and the projection reads no retirement, so their
+// names are left out here; qits-edge-private's was edge.qits.
+var retiredEdges = map[string]bool{"qits-edge": true, "qits-edge-private": true, "qits-edge-overlay": true}
 
-// edgeApplications are the three edges, which no name is ever composed for.
-var edgeApplications = map[string]bool{"qits-edge": true, "qits-edge-private": true, "qits-edge-overlay": true}
+// IsRetiredEdge reports whether application is one of the retired edges.
+func IsRetiredEdge(application string) bool { return retiredEdges[application] }
 
 // platformApps are the platform's own app labels and the application behind
 // each (the edge's PlatformApps): they get their public names from code, on
@@ -82,9 +81,6 @@ func PlatformLabels() []string {
 	return out
 }
 
-// IsEdgeApplication reports whether application is one of the edges.
-func IsEdgeApplication(application string) bool { return edgeApplications[application] }
-
 // Deployment is one routed deployment: the newest DeploymentActive of its
 // (environment, application) with a host and a non-empty endpoint snapshot.
 type Deployment struct {
@@ -93,8 +89,6 @@ type Deployment struct {
 	Host        string
 	// Exposure is public, private or both; "" reads as public.
 	Exposure string
-	// Ingress is edge or direct; "" reads as edge.
-	Ingress string
 	// PublicName makes the host a public name whatever the exposure
 	// (qits-public's `public_name: true`).
 	PublicName bool
@@ -109,13 +103,6 @@ func (d Deployment) Class() string {
 	return Public
 }
 
-// Target is a break-glass override: Environment "" is every environment.
-type Target struct {
-	Application string
-	Environment string
-	Target      string
-}
-
 // State is everything a model is built from.
 type State struct {
 	// Domain is the zone, normalised.
@@ -128,8 +115,6 @@ type State struct {
 	Projects map[string]bool
 	// Deployments are the routed deployments.
 	Deployments []Deployment
-	// Targets are the overrides.
-	Targets []Target
 }
 
 // Name is one composed name: a row of GET /dns/api/records.
@@ -146,26 +131,9 @@ type Name struct {
 	// Alias is <env>-<application>, the service's wire alias; "" for a name
 	// no application stands behind.
 	Alias string
-	// Target is edge or service; edge for every public name.
+	// Target is node for every public name, service for every private one.
 	Target string
 	Source string
-	// PublicName is true for the host of a deployment that declares
-	// public_name: true (qits-public). The edges do not know the key and
-	// serve it as a private name, so a difference from them is expected.
-	PublicName bool
-}
-
-// ExpectedPublicName is why a difference at a public_name host is expected:
-// the shadow report says it beside the entry.
-const ExpectedPublicName = "public_name: the edges do not know the key and serve this host as a private name; qits-dns serves it as public, as the reconciliation of 2026-12-06 decides"
-
-// Expected is why a difference from the edges at n is expected; "" when it
-// is not.
-func (n Name) Expected() string {
-	if n.PublicName {
-		return ExpectedPublicName
-	}
-	return ""
 }
 
 // Model is every composed name of one state.
@@ -231,8 +199,8 @@ func build(s State, doors bool, deployments []Deployment, outside func(string)) 
 		}
 		names[n.Name] = n
 	}
-	add(Name{Name: NodeLabel, Kind: KindNode, Exposure: Public, Target: TargetEdge, Source: SourcePlatform})
-	add(Name{Name: Apex, Kind: KindApex, Exposure: Public, Target: TargetEdge, Source: SourcePlatform})
+	add(Name{Name: NodeLabel, Kind: KindNode, Exposure: Public, Target: TargetNode, Source: SourcePlatform})
+	add(Name{Name: Apex, Kind: KindApex, Exposure: Public, Target: TargetNode, Source: SourcePlatform})
 
 	sorted := slices.Clone(deployments)
 	slices.SortFunc(sorted, func(a, b Deployment) int {
@@ -246,18 +214,18 @@ func build(s State, doors bool, deployments []Deployment, outside func(string)) 
 				continue
 			}
 			if doors {
-				add(Name{Name: project, Kind: KindDoor, Exposure: Public, Target: TargetEdge, Source: SourcePlatform})
-				add(Name{Name: strings.TrimSuffix(auth, "."+s.Domain), Kind: KindDoor, Exposure: Public, Environment: env, Target: TargetEdge, Source: SourcePlatform})
+				add(Name{Name: project, Kind: KindDoor, Exposure: Public, Target: TargetNode, Source: SourcePlatform})
+				add(Name{Name: strings.TrimSuffix(auth, "."+s.Domain), Kind: KindDoor, Exposure: Public, Environment: env, Target: TargetNode, Source: SourcePlatform})
 			}
 			for _, label := range PlatformLabels() {
 				app := platformApps[label]
 				if rel, ok := compose(auth, label, s.Domain, reported, outside); ok {
 					add(Name{Name: rel, Kind: KindHost, Exposure: Public, Environment: env, Application: app,
-						Alias: env + "-" + app, Target: TargetEdge, Source: SourcePlatform})
+						Alias: env + "-" + app, Target: TargetNode, Source: SourcePlatform})
 				}
 			}
 			for _, d := range sorted {
-				if d.Environment != env || d.Host == "" || IsEdgeApplication(d.Application) {
+				if d.Environment != env || d.Host == "" || IsRetiredEdge(d.Application) {
 					continue
 				}
 				rel, ok := compose(auth, d.Host, s.Domain, reported, outside)
@@ -265,9 +233,9 @@ func build(s State, doors bool, deployments []Deployment, outside func(string)) 
 					continue
 				}
 				n := Name{Name: rel, Kind: KindHost, Exposure: d.Class(), Environment: env, Application: d.Application,
-					Alias: env + "-" + d.Application, Target: TargetEdge, Source: SourceDeployment, PublicName: d.PublicName}
+					Alias: env + "-" + d.Application, Target: TargetNode, Source: SourceDeployment}
 				if n.Exposure == Private {
-					n.Target, n.Source = target(s.Targets, d)
+					n.Target = TargetService
 				}
 				add(n)
 			}
@@ -289,31 +257,6 @@ func build(s State, doors bool, deployments []Deployment, outside func(string)) 
 		m.Doors = projects
 	}
 	return m
-}
-
-// target is a private deployment's target and where it comes from: an
-// override for its exact environment, else one for every environment, else
-// its declaration (ingress: direct is service).
-func target(overrides []Target, d Deployment) (string, string) {
-	var any *Target
-	for i, t := range overrides {
-		if t.Application != d.Application {
-			continue
-		}
-		if t.Environment == d.Environment {
-			return t.Target, SourceOverride
-		}
-		if t.Environment == "" {
-			any = &overrides[i]
-		}
-	}
-	if any != nil {
-		return any.Target, SourceOverride
-	}
-	if strings.EqualFold(d.Ingress, IngressDirect) {
-		return TargetService, SourceDeployment
-	}
-	return TargetEdge, SourceDeployment
 }
 
 func served(environments []string, def string) []string {

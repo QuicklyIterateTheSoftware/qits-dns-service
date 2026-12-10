@@ -137,7 +137,7 @@ func environment(t *testing.T) (*testkit.Idp, string, string) {
 		"QITS_DNS_TUNNEL_LISTEN":          tunnel,
 		"QITS_DNS_UPSTREAM":               "127.0.0.1:1",
 		"QITS_DNS_HETZNER_API_URL":        "http://127.0.0.1:1/hetzner/v1/",
-		"QITS_EDGE_DNS_NODE_ADDRESS":      node,
+		"QITS_DNS_NODE_ADDRESS":           node,
 		"QITS_TLS_CERT_FILE":              "",
 		"QITS_TLS_KEY_FILE":               "",
 		"QITS_SERVED_HOSTS":               "",

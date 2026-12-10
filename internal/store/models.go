@@ -42,10 +42,3 @@ type DnsTarget struct {
 	SetBy       string
 	SetAt       pgtype.Timestamptz
 }
-
-type DnsTunnel struct {
-	Application   string
-	TunnelAddress string
-	EventID       string
-	OccurredAt    pgtype.Timestamptz
-}

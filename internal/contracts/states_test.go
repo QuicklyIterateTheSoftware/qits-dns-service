@@ -23,12 +23,11 @@ func (s *states) reset() {
 }
 
 // estate replays a small platform into the projection: the env-less qits
-// project, a public host, a private host behind the edge, a private host
-// with ingress: direct, qits-public with public_name, and the private edge's
-// tunnel address. The projection has read to the head of the log, the edges
-// and the direct service have VIPs, and a zone pass has run against a zone
-// that still holds a retired name and qits-public's host as the edge writes
-// it (a private A), which the report marks expected.
+// project, a public host, two private hosts and qits-public with
+// public_name. The projection has read to the head of the log, both private
+// services have VIPs, and a zone pass has run against a zone that still
+// holds a retired name and qits-public's host as a private A, as the retired
+// edges wrote it.
 func (s *states) estate() {
 	ctx := context.Background()
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -43,19 +42,14 @@ func (s *states) estate() {
 			Payload: `{"applicationName":"qits-mirror","environmentName":"dev","browserHost":"mirror","exposure":"private","ingress":"direct","finishedAt":"2026-01-01T00:00:00Z","endpoints":[{"path":"/mirror"}]}`},
 		{ID: "00000000-0000-7000-8000-000000000006", Name: "DeploymentActive", OccurredAt: at,
 			Payload: `{"applicationName":"qits-public","environmentName":"dev","browserHost":"public","exposure":"private","publicName":true,"finishedAt":"2026-01-01T00:00:00Z","endpoints":[{"path":"/public"}]}`},
-		{ID: "00000000-0000-7000-8000-000000000005", Name: "PrivateEdgeAnnounced", OccurredAt: at,
-			Payload: `{"application":"qits-edge-private","tunnelAddress":"100.96.0.1"}`},
 	}
 	p := s.env.Projection
 	for _, f := range frames {
 		var err error
-		switch f.Name {
-		case "ProjectCreated":
+		if f.Name == "ProjectCreated" {
 			err = p.Project(ctx, f)
-		case "DeploymentActive":
+		} else {
 			err = p.Deployment(ctx, f)
-		default:
-			err = p.Tunnel(ctx, f)
 		}
 		if err != nil {
 			s.t.Fatal(err)
@@ -64,7 +58,7 @@ func (s *states) estate() {
 	if err := p.MarkReachedHead(ctx, at); err != nil {
 		s.t.Fatal(err)
 	}
-	s.env.VIPs["dev-qits-edge-overlay"] = "10.231.0.2"
+	s.env.VIPs["dev-qits-ci"] = "10.231.0.3"
 	s.env.VIPs["dev-qits-mirror"] = "10.231.0.9"
 	if err := s.env.Engine.Reload(ctx); err != nil {
 		s.t.Fatal(err)

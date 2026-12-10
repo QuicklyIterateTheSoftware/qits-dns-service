@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
-	"slices"
 	"testing"
 	"time"
 
@@ -14,29 +13,26 @@ import (
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 )
 
-// current is the answers' state of a small estate: one public host, one
-// private host with target edge, one with target service, and qits-public's
-// public name.
+// current is the answers' state of a small estate: one public host, three
+// private hosts (two with a known VIP), and qits-public's public name.
 func current(authoritative bool) *Current {
 	m := records.Build(records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev",
 		Projects: map[string]bool{"qits": false},
 		Deployments: []records.Deployment{
 			{Environment: "dev", Application: "qits-landing", Host: "landing"},
 			{Environment: "dev", Application: "qits-ci", Host: "ci", Exposure: "private"},
-			{Environment: "dev", Application: "qits-mirror", Host: "mirror", Exposure: "private", Ingress: "direct"},
-			{Environment: "dev", Application: "qits-docs", Host: "docs", Exposure: "private", Ingress: "direct"},
+			{Environment: "dev", Application: "qits-mirror", Host: "mirror", Exposure: "private"},
+			{Environment: "dev", Application: "qits-docs", Host: "docs", Exposure: "private"},
 			{Environment: "dev", Application: "qits-public", Host: "public", Exposure: "private", PublicName: true},
 		}}, nil)
-	vips := map[string]string{"dev-qits-edge-private": "10.231.0.3", "dev-qits-mirror": "10.231.0.9"}
+	vips := map[string]string{"dev-qits-ci": "10.231.0.3", "dev-qits-mirror": "10.231.0.9"}
 	return &Current{
 		Model: m, Authoritative: authoritative,
-		Node:   []netip.Addr{netip.MustParseAddr("46.224.171.33")},
-		Tunnel: netip.MustParseAddr("100.96.0.1"),
+		Node: []netip.Addr{netip.MustParseAddr("46.224.171.33")},
 		VIP: func(alias string) (string, bool) {
 			v, ok := vips[alias]
 			return v, ok
 		},
-		EdgeAliases: []string{"dev-qits-edge-overlay", "dev-qits-edge-private"},
 	}
 }
 
@@ -69,10 +65,9 @@ func TestTheAnswersFollowTheRecordModel(t *testing.T) {
 		{"qits.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
 		{"idp.qits.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
 		{"public.qits.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
-		// target edge: the tunnel address; on the overlay the overlay edge's
-		// VIP, else (as here, no overlay edge) the private edge's.
-		{"CI.qits.wohlben.eu", "100.96.0.1", "10.231.0.3", TTL},
-		// target service (ingress: direct): the service VIP in both views.
+		// A private name: the service VIP in both views (qits-3261: no
+		// edge, no tunnel address).
+		{"CI.qits.wohlben.eu", "10.231.0.3", "10.231.0.3", ServiceTTL},
 		{"mirror.qits.wohlben.eu.", "10.231.0.9", "10.231.0.9", ServiceTTL},
 		// its VIP is not known: SERVFAIL rather than a guess.
 		{"docs.qits.wohlben.eu.", "SERVFAIL", "SERVFAIL", 0},
@@ -166,7 +161,7 @@ func TestBothViewsAnswerOnUDPAndTCPAndTheTunnelForwards(t *testing.T) {
 			addr = views[Tunnel].TCPAddr()
 		}
 		r := ask(network, addr, "ci.qits.wohlben.eu.")
-		if r.Rcode != dns.RcodeSuccess || !r.Authoritative || len(r.Answer) != 1 || r.Answer[0].(*dns.A).A.String() != "100.96.0.1" {
+		if r.Rcode != dns.RcodeSuccess || !r.Authoritative || len(r.Answer) != 1 || r.Answer[0].(*dns.A).A.String() != "10.231.0.3" {
 			t.Fatalf("%s tunnel: %v", network, r)
 		}
 		r = ask(network, addr, "example.org.")
@@ -204,59 +199,5 @@ func TestAnUpstreamThatDoesNotAnswerIsSERVFAIL(t *testing.T) {
 	r, _, err := (&dns.Client{Timeout: 2 * time.Second}).Exchange(q, s.UDPAddr())
 	if err != nil || r.Rcode != dns.RcodeServerFailure {
 		t.Fatal(r, err)
-	}
-}
-
-func TestTheShadowComparisonListsTheNamesThatDiffer(t *testing.T) {
-	c := current(true)
-	// The edge: answers every name as this service does, but ci differently.
-	edge := &Server{View: Overlay, Addr: "127.0.0.1:0", Current: func() *Current {
-		e := current(true)
-		e.EdgeAliases = []string{"nothing"}
-		return e
-	}}
-	if err := edge.Listen(); err != nil {
-		t.Fatal(err)
-	}
-	defer edge.Shutdown(context.Background())
-	got := Compare(context.Background(), c, Overlay, edge.UDPAddr(), time.Second)
-	var names []string
-	for _, m := range got {
-		names = append(names, m.Name)
-	}
-	if !slices.Equal(names, []string{"ci.qits.wohlben.eu"}) || got[0].DNS != "A 10.231.0.3" || got[0].Edge != "SERVFAIL" || got[0].Expected != "" {
-		t.Fatalf("%+v", got)
-	}
-}
-
-// The live difference of 2026-12-07: the edges serve qits-public's host as a
-// private name (their own VIP on the overlay, the tunnel address on the
-// tunnel); qits-dns serves it as public. Both views mark it expected.
-func TestAPublicNameDifferenceIsMarkedExpected(t *testing.T) {
-	c := current(true)
-	edgeAnswers := func() *Current {
-		e := current(true)
-		m := records.Build(records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev",
-			Projects: map[string]bool{"qits": false},
-			Deployments: []records.Deployment{
-				{Environment: "dev", Application: "qits-landing", Host: "landing"},
-				{Environment: "dev", Application: "qits-ci", Host: "ci", Exposure: "private"},
-				{Environment: "dev", Application: "qits-mirror", Host: "mirror", Exposure: "private", Ingress: "direct"},
-				{Environment: "dev", Application: "qits-docs", Host: "docs", Exposure: "private", Ingress: "direct"},
-				{Environment: "dev", Application: "qits-public", Host: "public", Exposure: "private"},
-			}}, nil)
-		e.Model = m
-		return e
-	}
-	for _, view := range []View{Overlay, Tunnel} {
-		edge := &Server{View: view, Addr: "127.0.0.1:0", Current: edgeAnswers}
-		if err := edge.Listen(); err != nil {
-			t.Fatal(err)
-		}
-		got := Compare(context.Background(), c, view, edge.UDPAddr(), time.Second)
-		edge.Shutdown(context.Background())
-		if len(got) != 1 || got[0].Name != "public.qits.wohlben.eu" || got[0].View != view || got[0].Expected != records.ExpectedPublicName {
-			t.Fatalf("%s: %+v", view, got)
-		}
 	}
 }

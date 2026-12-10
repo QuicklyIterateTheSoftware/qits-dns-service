@@ -29,11 +29,9 @@ type Plan struct {
 	// PublicActive is false without a node address: no public record is
 	// written or deleted.
 	PublicActive bool
-	// PrivateActive is false without a tunnel address.
+	// PrivateActive is false without VIPs (the seed pass): no private
+	// record is written or deleted.
 	PrivateActive bool
-	// Expected are the names whose change is expected while the edges still
-	// write the zone, and why (records.Name.Expected).
-	Expected map[string]string
 }
 
 // Wants are every want, in write order.
@@ -58,22 +56,20 @@ type Inputs struct {
 	// Node are the parsed node addresses (NodeAddresses); empty, the public
 	// half is inactive.
 	Node []string
-	// Tunnel is the private names' address; "", the private half is
+	// VIP is a wire alias's service VIP, false while unknown: what a private
+	// name is written with. nil (the seed pass): the private half is
 	// inactive.
-	Tunnel string
-	// VIP is a wire alias's service VIP, false while unknown. A private name
-	// with target service gets it; nil knows none.
 	VIP func(alias string) (string, bool)
 }
 
 // MakePlan is the whole desired state of model: the node and the apex with
 // the node's addresses, one CNAME to node.<domain>. per public name, and one
-// A per private name (the tunnel address, or the service VIP for target
-// service). A project with the slug node makes its door a CNAME to itself,
+// A per private name with its service VIP; a private name whose VIP is not
+// known is reserved. A project with the slug node makes its door a CNAME to itself,
 // so then no node record and no CNAME at node is written.
 func MakePlan(model *records.Model, in Inputs) Plan {
 	publicActive := len(in.Node) > 0
-	privateActive := in.Tunnel != ""
+	privateActive := in.VIP != nil
 	reserveNode := publicActive && slices.Contains(model.Projects, records.NodeLabel)
 	var v4, v6 []string
 	for _, a := range in.Node {
@@ -83,12 +79,7 @@ func MakePlan(model *records.Model, in Inputs) Plan {
 			v4 = append(v4, a)
 		}
 	}
-	p := Plan{Reserved: map[string]bool{}, PublicActive: publicActive, PrivateActive: privateActive, Expected: map[string]string{}}
-	for _, n := range model.Names {
-		if why := n.Expected(); why != "" {
-			p.Expected[n.Name] = why
-		}
-	}
+	p := Plan{Reserved: map[string]bool{}, PublicActive: publicActive, PrivateActive: privateActive}
 	if reserveNode {
 		p.Reserved[records.NodeLabel] = true
 	}
@@ -116,19 +107,12 @@ func MakePlan(model *records.Model, in Inputs) Plan {
 			if !privateActive {
 				continue
 			}
-			value := in.Tunnel
-			if n.Target == records.TargetService {
-				vip, ok := "", false
-				if in.VIP != nil {
-					vip, ok = in.VIP(n.Alias)
-				}
-				if !ok {
-					p.Reserved[n.Name] = true
-					continue
-				}
-				value = vip
+			vip, ok := in.VIP(n.Alias)
+			if !ok {
+				p.Reserved[n.Name] = true
+				continue
 			}
-			p.Privates = append(p.Privates, Want{n.Name, "A", []string{value}, Private})
+			p.Privates = append(p.Privates, Want{n.Name, "A", []string{vip}, Private})
 		case publicActive && !(reserveNode && n.Name == records.NodeLabel):
 			p.CNAMEs = append(p.CNAMEs, Want{n.Name, "CNAME", []string{target}, Public})
 		}

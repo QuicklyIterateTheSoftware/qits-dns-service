@@ -1,6 +1,5 @@
 // Command qits-dns-service owns the platform's DNS records (qits-3256): it
-// projects the deployments, the projects and the private edge's tunnel
-// address from the event log, keeps the public Hetzner zone (shadow mode by
+// projects the deployments and the projects from the event log, keeps the public Hetzner zone (shadow mode by
 // default: it reports the diff and never writes), and answers DNS in two
 // views, the overlay on port 53 and the tunnel on port 5300.
 package main
@@ -82,6 +81,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	defer shutdown(context.Background())
 	log := telemetry.Logger("qits-dns-service")
+	if cfg.NodeAddressSetting == config.OldNodeAddressKey {
+		log.Warn("the node address is read from its old setting; set "+config.NodeAddressKey+" on qits-dns and delete "+config.OldNodeAddressKey+": the next release reads only the new name",
+			"setting", config.OldNodeAddressKey)
+	}
 	slog.SetDefault(log)
 
 	pool, err := db.OpenFromEnv(ctx)
@@ -160,7 +163,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 
 	go eng.Run(ctx)
 	go reconciler.Run(ctx)
-	go every(ctx, time.Minute, func() { eng.CompareAnswers(ctx) })
 
 	var probes health.Registry
 	sockets := func(context.Context) error {
@@ -299,18 +301,5 @@ func advisoryLock(pool *db.Pool, name string) func(context.Context) (func(), boo
 			_, _ = conn.Exec(context.Background(), "select pg_advisory_unlock(hashtext($1))", name)
 			conn.Release()
 		}, true, nil
-	}
-}
-
-func every(ctx context.Context, interval time.Duration, fn func()) {
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			fn()
-		}
 	}
 }

@@ -40,33 +40,8 @@ func TestThePrivateNamesAreComposedPerProjectTierAndEnvironment(t *testing.T) {
 		t.Fatal(outside)
 	}
 	ci, ok := m.Lookup("ci.prod.acme.wohlben.eu")
-	if !ok || ci.Alias != "prod-qits-ci" || ci.Environment != "prod" || ci.Target != TargetEdge || ci.Source != SourceDeployment {
+	if !ok || ci.Alias != "prod-qits-ci" || ci.Environment != "prod" || ci.Target != TargetService || ci.Source != SourceDeployment {
 		t.Fatalf("%+v", ci)
-	}
-}
-
-func TestTheTargetIsTheDeclarationUnlessAnOverrideSaysOtherwise(t *testing.T) {
-	s := State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev", Projects: map[string]bool{"qits": false},
-		Deployments: []Deployment{
-			{Environment: "dev", Application: "qits-mirror", Host: "mirror", Exposure: "private", Ingress: "direct"},
-			{Environment: "dev", Application: "qits-ci", Host: "ci", Exposure: "private"},
-			{Environment: "dev", Application: "qits-docs", Host: "docs", Exposure: "private"},
-		},
-		Targets: []Target{
-			{Application: "qits-ci", Target: TargetService},
-			{Application: "qits-docs", Target: TargetService},
-			{Application: "qits-docs", Environment: "dev", Target: TargetEdge},
-		}}
-	m := Build(s, nil)
-	for fqdn, want := range map[string][2]string{
-		"mirror.qits.wohlben.eu": {TargetService, SourceDeployment},
-		"ci.qits.wohlben.eu":     {TargetService, SourceOverride},
-		"docs.qits.wohlben.eu":   {TargetEdge, SourceOverride},
-	} {
-		n, _ := m.Lookup(fqdn)
-		if n.Target != want[0] || n.Source != want[1] {
-			t.Fatalf("%s: %+v", fqdn, n)
-		}
 	}
 }
 
@@ -79,15 +54,25 @@ func TestAPublicNameMakesAPrivateHostPublic(t *testing.T) {
 	}
 }
 
-func TestOnlyAPublicNameHostIsAnExpectedDifference(t *testing.T) {
+// With the edges gone (qits-3261) a public name answers the node and a
+// private name its service.
+func TestAPublicNameAnswersTheNodeAndAPrivateNameItsService(t *testing.T) {
 	m := Build(State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev", Projects: map[string]bool{"qits": false},
 		Deployments: []Deployment{
-			{Environment: "dev", Application: "qits-public", Host: "public", Exposure: "private", PublicName: true},
 			{Environment: "dev", Application: "qits-ci", Host: "ci", Exposure: "private"},
+			{Environment: "dev", Application: "qits-docs", Host: "docs", Exposure: "private"},
+			{Environment: "dev", Application: "qits-stt", Host: "stt", Exposure: "public"},
 		}}, nil)
-	public, _ := m.Lookup("public.qits.wohlben.eu")
-	ci, _ := m.Lookup("ci.qits.wohlben.eu")
-	if public.Expected() != ExpectedPublicName || ci.Expected() != "" {
-		t.Fatalf("%q %q", public.Expected(), ci.Expected())
+	for _, n := range m.Names {
+		want := "node"
+		if n.Exposure == Private {
+			want = "service"
+		}
+		if n.Target != want {
+			t.Errorf("%s (%s): target %q, want %q", n.Name, n.Exposure, n.Target, want)
+		}
+	}
+	if docs, _ := m.Lookup("docs.qits.wohlben.eu"); docs.Source != SourceDeployment {
+		t.Errorf("docs: source %q", docs.Source)
 	}
 }

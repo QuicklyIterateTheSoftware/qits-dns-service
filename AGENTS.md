@@ -16,8 +16,8 @@ No test skips. The Postgres tests start an embedded Postgres; a test package tha
   call that writes goes through the recorder in `internal/zone/reconcile.go`.
 - **The zone is shared.** Touch only A, AAAA and CNAME RRSets labelled `qits-exposure`. Never TXT,
   never unlabelled records.
-- **The record model follows qits-edge** (`HostRecords` and its friends) until the edge stops
-  writing. A change to the names there is a change here.
+- **The record model is this service's own.** It was ported from qits-edge, which is retired
+  (qits-3261).
 - **The VIP must not move.** `.config/qits/deployments.yml` declares no volumes, publishes,
   aliases or networks (`deployments_test.go`).
 - **Events through local DTOs** (`internal/projection`); never a vocabulary module.

@@ -127,13 +127,10 @@ func describe(a responder.Answer) string {
 
 // Shadow is GET /dns/api/shadow.
 type Shadow struct {
-	ZoneMode string               `json:"zoneMode"`
-	Zone     ZoneDiff             `json:"zone"`
-	Answers  []responder.Mismatch `json:"answers"`
+	ZoneMode string   `json:"zoneMode"`
+	Zone     ZoneDiff `json:"zone"`
 	// At is when the last zone pass ran; null before the first.
 	At *time.Time `json:"at"`
-	// AnswersAt is when the answers were last compared; null before.
-	AnswersAt *time.Time `json:"answersAt"`
 }
 
 // ZoneDiff is what the last zone pass wrote (write mode) or would write
@@ -146,17 +143,10 @@ type ZoneDiff struct {
 
 func (d *Deps) shadow(w http.ResponseWriter, _ *http.Request) {
 	rep := d.Reconciler.Last()
-	answers, answersAt := d.Engine.Answers()
-	if answers == nil {
-		answers = []responder.Mismatch{}
-	}
-	s := Shadow{ZoneMode: d.ZoneMode, Answers: answers,
+	s := Shadow{ZoneMode: d.ZoneMode,
 		Zone: ZoneDiff{Create: orEmpty(rep.Create), Set: orEmpty(rep.Set), Delete: orEmpty(rep.Delete)}}
 	if !rep.At.IsZero() {
 		s.At = &rep.At
-	}
-	if !answersAt.IsZero() {
-		s.AnswersAt = &answersAt
 	}
 	JSON(w, http.StatusOK, s)
 }
@@ -181,8 +171,11 @@ func (d *Deps) putTarget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the body is not a target request: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if req.Target != records.TargetEdge && req.Target != records.TargetService {
-		http.Error(w, `target must be "edge" or "service"`, http.StatusBadRequest)
+	// The edges are retired (qits-3261): every private name answers its
+	// service, so "service" is the only target left and an override changes
+	// no answer. The API stays until the CLI stops calling it.
+	if req.Target != records.TargetService {
+		http.Error(w, `target must be "service": the edges are retired`, http.StatusBadRequest)
 		return
 	}
 	if strings.TrimSpace(req.Reason) == "" {

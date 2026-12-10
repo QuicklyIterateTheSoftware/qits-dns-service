@@ -25,39 +25,6 @@ func (q *Queries) DeleteTarget(ctx context.Context, arg DeleteTargetParams) erro
 	return err
 }
 
-const listTargets = `-- name: ListTargets :many
-select application, environment, target, reason, set_by, set_at
-from dns_target
-order by application, environment
-`
-
-func (q *Queries) ListTargets(ctx context.Context) ([]DnsTarget, error) {
-	rows, err := q.db.Query(ctx, listTargets)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []DnsTarget
-	for rows.Next() {
-		var i DnsTarget
-		if err := rows.Scan(
-			&i.Application,
-			&i.Environment,
-			&i.Target,
-			&i.Reason,
-			&i.SetBy,
-			&i.SetAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const putTarget = `-- name: PutTarget :exec
 insert into dns_target (application, environment, target, reason, set_by, set_at)
 values ($1, $2, $3, $4, $5, $6)

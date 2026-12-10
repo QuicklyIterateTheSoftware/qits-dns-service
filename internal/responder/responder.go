@@ -6,8 +6,7 @@
 //
 //	class                     tunnel view (5300)      overlay view (53)
 //	node, apex, public name   A node                  A node
-//	private, target edge      A tunnel address        A VIP of the overlay edge, else the private edge
-//	private, target service   A service VIP           A service VIP
+//	private name              A service VIP           A service VIP
 //	unknown name in the zone  forwarded upstream      REFUSED
 //	name outside the zone     forwarded upstream      REFUSED
 //
@@ -31,7 +30,7 @@ import (
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 )
 
-// The answer TTLs: 30 s, as the edge's; at most 10 s for a name that
+// The answer TTLs: 30 s; at most 10 s for a name that
 // answers a service VIP, so a recreated service is followed quickly.
 const (
 	TTL        = 30
@@ -55,14 +54,8 @@ type Current struct {
 	Authoritative bool
 	// Node are the node's IPv4 addresses.
 	Node []netip.Addr
-	// Tunnel is the private names' tunnel-view address.
-	Tunnel netip.Addr
 	// VIP is a wire alias's service VIP.
 	VIP func(alias string) (string, bool)
-	// EdgeAliases are the overlay view's answer for a private name with
-	// target edge, in preference order: <env>-qits-edge-overlay, then
-	// <env>-qits-edge-private.
-	EdgeAliases []string
 }
 
 // Answer is the outcome of one question.
@@ -117,22 +110,8 @@ func (c *Current) addresses(view View, n records.Name) ([]netip.Addr, uint32) {
 		}
 		return c.Node, TTL
 	}
-	if n.Target == records.TargetService {
-		if a, ok := c.vip(n.Alias); ok {
-			return []netip.Addr{a}, ServiceTTL
-		}
-		return nil, 0
-	}
-	if view == Tunnel {
-		if !c.Tunnel.IsValid() {
-			return nil, 0
-		}
-		return []netip.Addr{c.Tunnel}, TTL
-	}
-	for _, alias := range c.EdgeAliases {
-		if a, ok := c.vip(alias); ok {
-			return []netip.Addr{a}, TTL
-		}
+	if a, ok := c.vip(n.Alias); ok {
+		return []netip.Addr{a}, ServiceTTL
 	}
 	return nil, 0
 }

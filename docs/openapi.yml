@@ -7,8 +7,9 @@ info:
   version: "1"
   description: >-
     The platform's DNS records: every composed name with its answers in the public zone and in
-    the two views (overlay, port 53; tunnel, port 5300), the shadow report, and the break-glass
-    override of a private name's target.
+    the two views (overlay, port 53; tunnel, port 5300), and the shadow report. The target
+    override is kept only until the CLI stops calling it: the edges are retired, so every
+    private name answers its service and an override changes no answer.
 components:
   securitySchemes:
     bearer:
@@ -42,10 +43,11 @@ components:
           description: The application behind the name; null for the node, the apex and the doors
         target:
           type: string
-          enum: [edge, service]
+          enum: [node, service]
+          description: node, the node's public addresses, for every public name; service, the service's VIP, for every private name
         source:
           type: string
-          enum: [platform, deployment, override]
+          enum: [platform, deployment]
         answers:
           $ref: "#/components/schemas/Answers"
     Answers:
@@ -81,30 +83,9 @@ components:
           enum: [public, private]
         ttl:
           type: integer
-        expected:
-          type: string
-          description: Why this change is expected while the edges still write the zone; absent when it is not
-    Mismatch:
-      type: object
-      required: [name, view, dns, edge]
-      properties:
-        name:
-          type: string
-        view:
-          type: string
-          enum: [overlay, tunnel]
-        dns:
-          type: string
-          description: This service's answer
-        edge:
-          type: string
-          description: The edge's answer
-        expected:
-          type: string
-          description: Why this difference is expected; absent when it is not
     Shadow:
       type: object
-      required: [zoneMode, zone, answers, at]
+      required: [zoneMode, zone, at]
       properties:
         zoneMode:
           type: string
@@ -126,21 +107,10 @@ components:
               type: array
               items:
                 $ref: "#/components/schemas/Change"
-        answers:
-          type: array
-          description: >-
-            The names whose answer differs from the edge's: the overlay view against the overlay
-            edge (port 53), the tunnel view against the private edge's tunnel view (port 5300)
-          items:
-            $ref: "#/components/schemas/Mismatch"
         at:
           type: [string, "null"]
           format: date-time
           description: When the last zone pass ran
-        answersAt:
-          type: [string, "null"]
-          format: date-time
-          description: When the answers were last compared
     TargetRequest:
       type: object
       required: [target, reason]
@@ -150,7 +120,7 @@ components:
           description: The environment the override holds in; absent or empty is every environment
         target:
           type: string
-          enum: [edge, service]
+          enum: [service]
         reason:
           type: string
 security:
@@ -179,7 +149,7 @@ paths:
   /dns/api/shadow:
     get:
       operationId: getShadow
-      summary: The zone diff of the last pass and the answers that differ from the edge's
+      summary: The zone diff of the last pass
       description: "Roles: qits:agent, qits:admin, qits:system."
       responses:
         "200":
@@ -197,10 +167,11 @@ paths:
       - $ref: "#/components/parameters/application"
     put:
       operationId: setTarget
-      summary: Override the target of an application's private names
+      summary: Store a target override of an application's private names (no effect)
       description: >-
-        Stored as data; it beats the deployment's ingress declaration and changes the answers
-        within 5 seconds. Roles: qits:admin, qits:system.
+        Stored as data and changes no answer: the edges are retired, so "service" is the only
+        target and every private name answers it already. Kept until the CLI stops calling it.
+        Roles: qits:admin, qits:system.
       requestBody:
         required: true
         content:
@@ -218,7 +189,7 @@ paths:
           description: The bearer's roles do not allow this
     delete:
       operationId: clearTarget
-      summary: Clear an override; the deployment's declaration holds again
+      summary: Clear a stored target override (no effect on the answers)
       description: "Roles: qits:admin, qits:system."
       parameters:
         - name: environment

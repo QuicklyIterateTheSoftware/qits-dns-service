@@ -5,7 +5,7 @@
     "exposure": "public",
     "environment": null,
     "application": null,
-    "target": "edge",
+    "target": "node",
     "source": "platform",
     "answers": {
       "zone": "A 46.224.171.33",
@@ -19,12 +19,12 @@
     "exposure": "private",
     "environment": "dev",
     "application": "qits-ci",
-    "target": "edge",
+    "target": "service",
     "source": "deployment",
     "answers": {
-      "zone": "A 100.96.0.1",
-      "tunnel": "A 100.96.0.1",
-      "overlay": "A 10.231.0.2"
+      "zone": "A 10.231.0.3",
+      "tunnel": "A 10.231.0.3",
+      "overlay": "A 10.231.0.3"
     }
   },
   {
@@ -33,7 +33,7 @@
     "exposure": "public",
     "environment": "dev",
     "application": "qits-idp",
-    "target": "edge",
+    "target": "node",
     "source": "platform",
     "answers": {
       "zone": "CNAME node.wohlben.eu.",
@@ -61,7 +61,7 @@
     "exposure": "public",
     "environment": null,
     "application": null,
-    "target": "edge",
+    "target": "node",
     "source": "platform",
     "answers": {
       "zone": "A 46.224.171.33",
@@ -75,7 +75,7 @@
     "exposure": "public",
     "environment": "dev",
     "application": "qits-public",
-    "target": "edge",
+    "target": "node",
     "source": "deployment",
     "answers": {
       "zone": "CNAME node.wohlben.eu.",
@@ -89,7 +89,7 @@
     "exposure": "public",
     "environment": null,
     "application": null,
-    "target": "edge",
+    "target": "node",
     "source": "platform",
     "answers": {
       "zone": "CNAME node.wohlben.eu.",
@@ -103,7 +103,7 @@
     "exposure": "public",
     "environment": "dev",
     "application": "qits-artifacts",
-    "target": "edge",
+    "target": "node",
     "source": "platform",
     "answers": {
       "zone": "CNAME node.wohlben.eu.",

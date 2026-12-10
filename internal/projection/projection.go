@@ -1,5 +1,5 @@
 // Package projection keeps the record model's inputs in the service's own
-// database (qits-3256 D5): three durable listeners replay the log from its
+// database (qits-3256 D5): two durable listeners replay the log from its
 // epoch and write idempotent "newest wins" upserts, so an event offered again
 // after a crash changes nothing, and Load reads the whole state back.
 //
@@ -12,9 +12,7 @@ package projection
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
-	"net/netip"
 	"regexp"
 	"strings"
 	"time"
@@ -30,16 +28,14 @@ import (
 const (
 	DeploymentsConsumer = "dns.deployment-active"
 	ProjectsConsumer    = "dns.project-lifecycle"
-	TunnelConsumer      = "dns.private-edge-announced"
 )
 
 // The event names.
 const (
-	DeploymentActive     = "DeploymentActive"
-	ProjectCreated       = "ProjectCreated"
-	ProjectChanged       = "ProjectChanged"
-	ProjectDeleted       = "ProjectDeleted"
-	PrivateEdgeAnnounced = "PrivateEdgeAnnounced"
+	DeploymentActive = "DeploymentActive"
+	ProjectCreated   = "ProjectCreated"
+	ProjectChanged   = "ProjectChanged"
+	ProjectDeleted   = "ProjectDeleted"
 )
 
 var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -60,7 +56,7 @@ func (p *Projection) changed(n int64) {
 	}
 }
 
-// Listeners are the three durable listeners, each replaying from the epoch:
+// Listeners are the two durable listeners, each replaying from the epoch:
 // the projection has no other seed.
 func (p *Projection) Listeners() []eventstream.Listener {
 	return []eventstream.Listener{
@@ -68,8 +64,6 @@ func (p *Projection) Listeners() []eventstream.Listener {
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error { return p.Deployment(ctx, f) }},
 		{ConsumerID: ProjectsConsumer, Names: []string{ProjectCreated, ProjectChanged, ProjectDeleted}, ReplayFromEpoch: true,
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error { return p.Project(ctx, f) }},
-		{ConsumerID: TunnelConsumer, Names: []string{PrivateEdgeAnnounced}, ReplayFromEpoch: true,
-			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error { return p.Tunnel(ctx, f) }},
 	}
 }
 
@@ -170,38 +164,6 @@ func (p *Projection) Project(ctx context.Context, f eventstream.Frame) error {
 	return nil
 }
 
-// announced is the part of PrivateEdgeAnnounced this service reads.
-type announced struct {
-	Application   string `json:"application"`
-	TunnelAddress string `json:"tunnelAddress"`
-}
-
-// Tunnel records one PrivateEdgeAnnounced: the newest tunnel address per
-// announcing application.
-func (p *Projection) Tunnel(ctx context.Context, f eventstream.Frame) error {
-	var e announced
-	if err := f.Decode(&e); err != nil {
-		p.Log.Warn("an unreadable PrivateEdgeAnnounced is settled unhandled", "event", f.ID, "error", err)
-		return nil
-	}
-	a, err := netip.ParseAddr(strings.TrimSpace(e.TunnelAddress))
-	if e.Application == "" || err != nil || !a.Is4() {
-		p.Log.Warn("a PrivateEdgeAnnounced without an application or an IPv4 tunnel address is settled unhandled", "event", f.ID)
-		return nil
-	}
-	n, err := p.q().UpsertTunnel(ctx, store.UpsertTunnelParams{
-		Application:   e.Application,
-		TunnelAddress: a.String(),
-		EventID:       f.ID,
-		OccurredAt:    pgtype.Timestamptz{Time: f.OccurredAt, Valid: true},
-	})
-	if err != nil {
-		return err
-	}
-	p.changed(n)
-	return nil
-}
-
 // Snapshot is the whole projection, as Load read it.
 type Snapshot struct {
 	// Deployments are the routed deployments with a host.
@@ -209,9 +171,6 @@ type Snapshot struct {
 	// Projects are the present projects: slug to whether it has
 	// environments.
 	Projects map[string]bool
-	Targets  []records.Target
-	// Tunnel is the newest announced tunnel address, "" before any.
-	Tunnel string
 	// ReachedHead is when the listeners last read to the head of the log;
 	// zero before they ever did.
 	ReachedHead time.Time
@@ -231,7 +190,7 @@ func (p *Projection) Load(ctx context.Context) (Snapshot, error) {
 		}
 		s.Deployments = append(s.Deployments, records.Deployment{
 			Environment: d.Environment, Application: d.Application, Host: d.Host.String,
-			Exposure: d.Exposure, Ingress: d.Ingress, PublicName: d.PublicName,
+			Exposure: d.Exposure, PublicName: d.PublicName,
 		})
 	}
 	projects, err := q.ListProjects(ctx)
@@ -240,16 +199,6 @@ func (p *Projection) Load(ctx context.Context) (Snapshot, error) {
 	}
 	for _, pr := range projects {
 		s.Projects[pr.Slug] = pr.SupportsEnvironments
-	}
-	targets, err := q.ListTargets(ctx)
-	if err != nil {
-		return s, err
-	}
-	for _, t := range targets {
-		s.Targets = append(s.Targets, records.Target{Application: t.Application, Environment: t.Environment, Target: t.Target})
-	}
-	if s.Tunnel, err = q.NewestTunnel(ctx); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return s, err
 	}
 	head, err := q.ReachedHeadAt(ctx)
 	if err != nil {

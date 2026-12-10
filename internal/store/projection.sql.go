@@ -96,20 +96,6 @@ func (q *Queries) MarkReachedHead(ctx context.Context, at pgtype.Timestamptz) er
 	return err
 }
 
-const newestTunnel = `-- name: NewestTunnel :one
-select tunnel_address
-from dns_tunnel
-order by occurred_at desc, event_id desc
-limit 1
-`
-
-func (q *Queries) NewestTunnel(ctx context.Context) (string, error) {
-	row := q.db.QueryRow(ctx, newestTunnel)
-	var tunnel_address string
-	err := row.Scan(&tunnel_address)
-	return tunnel_address, err
-}
-
 const reachedHeadAt = `-- name: ReachedHeadAt :one
 select reached_head_at from dns_state where id = 1
 `
@@ -192,36 +178,6 @@ func (q *Queries) UpsertProject(ctx context.Context, arg UpsertProjectParams) (i
 		arg.ProjectID,
 		arg.Present,
 		arg.SupportsEnvironments,
-		arg.EventID,
-		arg.OccurredAt,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const upsertTunnel = `-- name: UpsertTunnel :execrows
-insert into dns_tunnel (application, tunnel_address, event_id, occurred_at)
-values ($1, $2, $3, $4)
-on conflict (application) do update
-    set tunnel_address = excluded.tunnel_address,
-        event_id       = excluded.event_id,
-        occurred_at    = excluded.occurred_at
-    where (excluded.occurred_at, excluded.event_id) > (dns_tunnel.occurred_at, dns_tunnel.event_id)
-`
-
-type UpsertTunnelParams struct {
-	Application   string
-	TunnelAddress string
-	EventID       string
-	OccurredAt    pgtype.Timestamptz
-}
-
-func (q *Queries) UpsertTunnel(ctx context.Context, arg UpsertTunnelParams) (int64, error) {
-	result, err := q.db.Exec(ctx, upsertTunnel,
-		arg.Application,
-		arg.TunnelAddress,
 		arg.EventID,
 		arg.OccurredAt,
 	)

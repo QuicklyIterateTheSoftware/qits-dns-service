@@ -15,7 +15,6 @@ var entityDocs = entitydocs.Options{
 	Tables: map[string]entitydocs.Marking{
 		"dns_deployment": entitydocs.Projection("qits-deployments:DeploymentActive"),
 		"dns_project":    entitydocs.Projection("qits-projects:Project"),
-		"dns_tunnel":     entitydocs.Projection("qits-edge:PrivateEdgeAnnounced"),
 		"dns_target":     entitydocs.Domain("setTarget", "clearTarget"),
 		"dns_state": entitydocs.Technical("When the event listeners last read to the head of the log: the gate " +
 			"for zone deletes and answers in the zone, not product data"),

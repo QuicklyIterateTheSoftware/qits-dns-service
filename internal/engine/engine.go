@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -27,13 +26,6 @@ import (
 	"qits.wohlben.eu/qits-dns-service/internal/resolve"
 	"qits.wohlben.eu/qits-dns-service/internal/responder"
 	"qits.wohlben.eu/qits-dns-service/internal/zone"
-)
-
-// The edges whose VIPs answer a private name with target edge on the
-// overlay, in preference order.
-const (
-	EdgeOverlay = "qits-edge-overlay"
-	EdgePrivate = "qits-edge-private"
 )
 
 // Engine is the service's current state.
@@ -56,10 +48,6 @@ type Engine struct {
 	once     sync.Once
 	marked   atomic.Bool
 	last     string
-
-	mu        sync.Mutex
-	answers   []responder.Mismatch
-	answersAt time.Time
 }
 
 func (e *Engine) init() {
@@ -135,9 +123,9 @@ func (e *Engine) Reload(ctx context.Context) error {
 	}
 	in := e.input(snap)
 	model := records.Build(in.State, nil)
-	aliases := e.EdgeAliases()
+	var aliases []string
 	for _, n := range model.Names {
-		if n.Exposure == records.Private && n.Target == records.TargetService {
+		if n.Exposure == records.Private {
 			aliases = append(aliases, n.Alias)
 		}
 	}
@@ -150,14 +138,11 @@ func (e *Engine) Reload(ctx context.Context) error {
 			node = append(node, ip)
 		}
 	}
-	tunnel, _ := netip.ParseAddr(in.Tunnel)
 	cur := &responder.Current{
 		Model:         model,
 		Authoritative: in.Authoritative,
 		Node:          node,
-		Tunnel:        tunnel,
 		VIP:           e.VIPs.Get,
-		EdgeAliases:   e.EdgeAliases(),
 	}
 	e.snapshot.Store(&snap)
 	e.current.Store(cur)
@@ -181,10 +166,6 @@ func (e *Engine) Input(ctx context.Context) (zone.Input, error) {
 }
 
 func (e *Engine) input(snap projection.Snapshot) zone.Input {
-	tunnel := snap.Tunnel
-	if tunnel == "" {
-		tunnel = e.Config.TunnelAddress
-	}
 	return zone.Input{
 		Authoritative: !snap.ReachedHead.IsZero(),
 		State: records.State{
@@ -193,22 +174,15 @@ func (e *Engine) input(snap projection.Snapshot) zone.Input {
 			Default:      e.Config.Environment,
 			Projects:     snap.Projects,
 			Deployments:  snap.Deployments,
-			Targets:      snap.Targets,
 		},
 		NodeAddress: e.Config.NodeAddress,
-		Tunnel:      tunnel,
 		VIP:         e.VIPs.Get,
 	}
 }
 
-// EdgeAliases are the edges' wire aliases, in preference order.
-func (e *Engine) EdgeAliases() []string {
-	return []string{e.Config.Environment + "-" + EdgeOverlay, e.Config.Environment + "-" + EdgePrivate}
-}
-
 func (e *Engine) fingerprint(in zone.Input, model *records.Model, aliases []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%v|%s|", in.Authoritative, in.Tunnel)
+	fmt.Fprintf(&b, "%v|", in.Authoritative)
 	for _, n := range model.Names {
 		fmt.Fprintf(&b, "%s %s %s %s;", n.Name, n.Exposure, n.Target, n.Alias)
 	}
@@ -217,64 +191,6 @@ func (e *Engine) fingerprint(in zone.Input, model *records.Model, aliases []stri
 		fmt.Fprintf(&b, "%s=%s;", a, v)
 	}
 	return b.String()
-}
-
-// EdgeTunnelViewPort is the private edge's tunnel-view port (qits-3259
-// T4.1), which the tunnel view is compared against.
-const EdgeTunnelViewPort = "5300"
-
-// CompareAnswers compares this service's answers with the edges' for every
-// known name (qits-3256 D8) and keeps the mismatches: the overlay view with
-// the overlay edge's VIP on 53, the tunnel view with the private edge's VIP
-// on 5300. An edge whose VIP is not known is skipped. Once an edge forwards
-// to this service, its comparison is with itself and always empty.
-func (e *Engine) CompareAnswers(ctx context.Context) {
-	cur := e.Current()
-	mismatches := []responder.Mismatch{}
-	edges := map[responder.View]string{}
-	aliases := e.EdgeAliases()
-	if vip, ok := e.VIPs.Get(aliases[0]); ok {
-		edges[responder.Overlay] = net.JoinHostPort(vip, "53")
-	}
-	if vip, ok := e.VIPs.Get(aliases[1]); ok {
-		edges[responder.Tunnel] = net.JoinHostPort(vip, EdgeTunnelViewPort)
-	}
-	if len(edges) == 0 {
-		return
-	}
-	for _, view := range []responder.View{responder.Overlay, responder.Tunnel} {
-		if edge, ok := edges[view]; ok {
-			mismatches = append(mismatches, responder.Compare(ctx, cur, view, edge, 2*time.Second)...)
-		}
-	}
-	key := func(m responder.Mismatch) string { return string(m.View) + "|" + m.Name + "|" + m.DNS + "|" + m.Edge }
-	e.mu.Lock()
-	seen := map[string]bool{}
-	for _, m := range e.answers {
-		seen[key(m)] = true
-	}
-	e.answers, e.answersAt = mismatches, time.Now().UTC()
-	e.mu.Unlock()
-	// One line per change: a mismatch that was there the last time is not
-	// said again.
-	for _, m := range mismatches {
-		if seen[key(m)] {
-			continue
-		}
-		if m.Expected != "" {
-			e.Log.Info("shadow: answer differs from the edge's, as expected", "view", m.View, "name", m.Name, "dns", m.DNS, "edge", m.Edge,
-				"edgeAddress", edges[m.View], "expected", m.Expected)
-			continue
-		}
-		e.Log.Info("shadow: answer differs from the edge's", "view", m.View, "name", m.Name, "dns", m.DNS, "edge", m.Edge, "edgeAddress", edges[m.View])
-	}
-}
-
-// Answers are the last comparison's mismatches and when it ran.
-func (e *Engine) Answers() ([]responder.Mismatch, time.Time) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.Clone(e.answers), e.answersAt
 }
 
 // Plan is the zone plan of the current state, for the records API.
@@ -288,5 +204,5 @@ func (e *Engine) Plan() (zone.Plan, bool) {
 	if !in.Authoritative {
 		return zone.MakePlan(records.Seed(in.State, nil), zone.Inputs{Node: node}), true
 	}
-	return zone.MakePlan(records.Build(in.State, nil), zone.Inputs{Node: node, Tunnel: in.Tunnel, VIP: in.VIP}), true
+	return zone.MakePlan(records.Build(in.State, nil), zone.Inputs{Node: node, VIP: in.VIP}), true
 }

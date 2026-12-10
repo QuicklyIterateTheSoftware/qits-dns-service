@@ -3,7 +3,6 @@ package config
 
 import (
 	"fmt"
-	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -39,14 +38,14 @@ type Config struct {
 	Environment string
 	// ZoneMode is Shadow or Write (QITS_DNS_ZONE_MODE, default shadow).
 	ZoneMode string
-	// NodeAddress is every value of QITS_EDGE_DNS_NODE_ADDRESS, unparsed:
-	// the node's public IPv4 and IPv6 addresses. Empty: no public record is
+	// NodeAddress is every value of QITS_DNS_NODE_ADDRESS, unparsed: the
+	// node's public IPv4 and IPv6 addresses. Empty: no public record is
 	// written and public names answer SERVFAIL.
 	NodeAddress []string
-	// TunnelAddress is the private names' public-zone and tunnel-view
-	// answer while no PrivateEdgeAnnounced was seen
-	// (QITS_DNS_TUNNEL_ADDRESS, default 100.96.0.1).
-	TunnelAddress string
+	// NodeAddressSetting is the name NodeAddress was read from:
+	// QITS_DNS_NODE_ADDRESS, or for one release (qits-3261) the old
+	// QITS_EDGE_DNS_NODE_ADDRESS when the new one is empty; "" with neither.
+	NodeAddressSetting string
 	// OverlayListen is the overlay view's address, UDP and TCP
 	// (QITS_DNS_OVERLAY_LISTEN, default :53).
 	OverlayListen string
@@ -87,9 +86,17 @@ type Ingress struct {
 	// Gate: the credential check in front of the HTTP API, on both ports
 	// (QITS_INGRESS_AUTH_ENABLED, default true).
 	Gate bool
-	// CORS: the edge's CORS rules (QITS_INGRESS_CORS_ENABLED, default true).
+	// CORS: the CORS rules the edge used to apply (QITS_INGRESS_CORS_ENABLED, default true).
 	CORS bool
 }
+
+// The node address setting, and its name before qits-3261, read when the
+// new one is empty. The old name goes in the release after the setting
+// moved.
+const (
+	NodeAddressKey    = "QITS_DNS_NODE_ADDRESS"
+	OldNodeAddressKey = "QITS_EDGE_DNS_NODE_ADDRESS"
+)
 
 // Load reads the configuration from the environment.
 func Load() (Config, error) {
@@ -100,8 +107,6 @@ func Load() (Config, error) {
 		Domain:           Domain(os.Getenv("QITS_DOMAIN")),
 		Environment:      env,
 		ZoneMode:         strings.ToLower(get("QITS_DNS_ZONE_MODE", Shadow)),
-		NodeAddress:      list(os.Getenv("QITS_EDGE_DNS_NODE_ADDRESS")),
-		TunnelAddress:    get("QITS_DNS_TUNNEL_ADDRESS", "100.96.0.1"),
 		OverlayListen:    get("QITS_DNS_OVERLAY_LISTEN", ":53"),
 		TunnelListen:     get("QITS_DNS_TUNNEL_LISTEN", ":5300"),
 		Upstreams:        list(os.Getenv("QITS_DNS_UPSTREAM")),
@@ -114,8 +119,11 @@ func Load() (Config, error) {
 	if c.ZoneMode != Shadow && c.ZoneMode != Write {
 		return c, fmt.Errorf("QITS_DNS_ZONE_MODE: %q is neither %s nor %s", c.ZoneMode, Shadow, Write)
 	}
-	if a, err := netip.ParseAddr(c.TunnelAddress); err != nil || !a.Is4() {
-		return c, fmt.Errorf("QITS_DNS_TUNNEL_ADDRESS: %q is not an IPv4 address", c.TunnelAddress)
+	for _, key := range []string{NodeAddressKey, OldNodeAddressKey} {
+		if v := list(os.Getenv(key)); len(v) > 0 {
+			c.NodeAddress, c.NodeAddressSetting = v, key
+			break
+		}
 	}
 	if !strings.HasSuffix(c.HetznerAPI, "/") {
 		c.HetznerAPI += "/"

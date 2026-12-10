@@ -22,9 +22,6 @@ type Input struct {
 	State records.State
 	// NodeAddress is the node address setting, unparsed.
 	NodeAddress []string
-	// Tunnel is the private names' address: the newest announced, else the
-	// QITS_DNS_TUNNEL_ADDRESS setting.
-	Tunnel string
 	// VIP is a wire alias's service VIP, false while unknown.
 	VIP func(alias string) (string, bool)
 }
@@ -36,9 +33,6 @@ type Change struct {
 	Values   []string `json:"values,omitempty"`
 	Exposure string   `json:"exposure,omitempty"`
 	TTL      int      `json:"ttl,omitempty"`
-	// Expected, when set, says why this change is expected while the edges
-	// still write the zone: it does not count against the cutover.
-	Expected string `json:"expected,omitempty"`
 }
 
 // Report is the last pass: the zone writes it made (write mode) or would
@@ -184,12 +178,9 @@ func (r *Reconciler) Pass(ctx context.Context) error {
 	}
 	r.forget("seed")
 	if node == nil {
-		r.note("public", "zone records: no node address is configured (QITS_EDGE_DNS_NODE_ADDRESS); no public record is written and none deleted")
+		r.note("public", "zone records: no node address is configured (QITS_DNS_NODE_ADDRESS); no public record is written and none deleted")
 	} else {
 		r.forget("public")
-	}
-	if in.Tunnel == "" && node == nil {
-		return nil
 	}
 	model := records.Build(in.State, r.warnOutside(in.State.Domain))
 	if node != nil && slices.Contains(model.Projects, records.NodeLabel) {
@@ -197,7 +188,11 @@ func (r *Reconciler) Pass(ctx context.Context) error {
 	} else {
 		r.forget("reserved")
 	}
-	plan := MakePlan(model, Inputs{Node: node, Tunnel: in.Tunnel, VIP: in.VIP})
+	vip := in.VIP
+	if vip == nil {
+		vip = func(string) (string, bool) { return "", false }
+	}
+	plan := MakePlan(model, Inputs{Node: node, VIP: vip})
 	zone, err := r.zone(ctx)
 	if err != nil {
 		return err
@@ -258,12 +253,10 @@ const (
 // so the gap is never split across passes.
 //
 // A name that holds an unlabelled record of a conflicting type, one a person
-// made, is skipped with one WARN. The edge's migration of the hand-made
-// records (qits-2292) is finished and not ported.
+// made, is skipped with one WARN.
 //
 // A seed pass makes only the creates and sets.
 func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, seed bool) error {
-	zone.expected = plan.Expected
 	// ---- reads: all of them, before any write ----
 	owned, err := zone.Owned(ctx)
 	if err != nil {
@@ -407,9 +400,6 @@ func (r *Reconciler) finish(zone *recorder, seed bool) {
 	}
 	say := func(action string, c Change, args ...any) {
 		args = append([]any{"name", c.Name, "type", c.Type}, args...)
-		if c.Expected != "" {
-			args = append(args, "expected", c.Expected)
-		}
 		if r.Write {
 			r.Log.Info("zone record "+action+"d", args...)
 		} else {
@@ -448,7 +438,7 @@ const ContestWindow = time.Hour
 
 // contested warns for each change a write pass within ContestWindow made
 // too: the record was put back in between, so another process writes the
-// zone (the private edge, while its writer is on).
+// zone.
 func (r *Reconciler) contested(rep Report) {
 	now := rep.At
 	for key, at := range r.made {
@@ -459,7 +449,7 @@ func (r *Reconciler) contested(rep Report) {
 	add := func(action string, c Change) {
 		key := action + " " + c.Name + " " + c.Type + " " + strings.Join(c.Values, ",")
 		if _, ok := r.made[key]; ok {
-			r.Log.Warn("zone record was changed back since this service last changed it: another process writes the zone, unless the plan itself moved back. Turn the other writer off (QITS_EDGE_DNS_RECORDS_ENABLED=false on qits-edge-private) or set QITS_DNS_ZONE_MODE=shadow here",
+			r.Log.Warn("zone record was changed back since this service last changed it: another process writes the zone, unless the plan itself moved back. Turn the other writer off, or set QITS_DNS_ZONE_MODE=shadow here",
 				"action", action, "name", c.Name, "type", c.Type, "values", c.Values)
 		}
 		r.made[key] = now
@@ -661,8 +651,6 @@ type recorder struct {
 	Records
 	write  bool
 	report Report
-	// expected are the plan's expected names and why (Plan.Expected).
-	expected map[string]string
 }
 
 func (z *recorder) Create(ctx context.Context, name, typ string, values []string, exposure string) error {
@@ -671,7 +659,7 @@ func (z *recorder) Create(ctx context.Context, name, typ string, values []string
 			return err
 		}
 	}
-	z.report.Create = append(z.report.Create, Change{Name: name, Type: typ, Values: values, Exposure: exposure, Expected: z.expected[name]})
+	z.report.Create = append(z.report.Create, Change{Name: name, Type: typ, Values: values, Exposure: exposure})
 	return nil
 }
 
@@ -702,11 +690,11 @@ func (z *recorder) Delete(ctx context.Context, name, typ string) error {
 			return err
 		}
 	}
-	z.report.Delete = append(z.report.Delete, Change{Name: name, Type: typ, Expected: z.expected[name]})
+	z.report.Delete = append(z.report.Delete, Change{Name: name, Type: typ})
 	return nil
 }
 
 // set records one changed RRSet: its new values, label and TTL.
 func (z *recorder) set(w Want) {
-	z.report.Set = append(z.report.Set, Change{Name: w.Name, Type: w.Type, Values: w.Values, Exposure: w.Exposure, TTL: TTL, Expected: z.expected[w.Name]})
+	z.report.Set = append(z.report.Set, Change{Name: w.Name, Type: w.Type, Values: w.Values, Exposure: w.Exposure, TTL: TTL})
 }

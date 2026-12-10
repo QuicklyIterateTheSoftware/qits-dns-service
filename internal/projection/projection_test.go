@@ -86,7 +86,7 @@ func TestAReplayYieldsTheHostSetOfThePublicRouteTable(t *testing.T) {
 	}
 	var got []host
 	for _, d := range snap.Deployments {
-		if records.IsEdgeApplication(d.Application) {
+		if records.IsRetiredEdge(d.Application) {
 			continue
 		}
 		got = append(got, host{d.Environment, d.Application, d.Class(), d.Host})
@@ -108,20 +108,8 @@ func TestAReplayYieldsTheHostSetOfThePublicRouteTable(t *testing.T) {
 	if !maps(snap.Projects, map[string]bool{"qits": false}) {
 		t.Fatalf("projects %v", snap.Projects)
 	}
-	if snap.Tunnel != "100.96.0.1" {
-		t.Fatalf("tunnel %q", snap.Tunnel)
-	}
 	if !snap.ReachedHead.IsZero() {
 		t.Fatal("not marked yet")
-	}
-	var mirror records.Deployment
-	for _, d := range snap.Deployments {
-		if d.Application == "qits-mirror" {
-			mirror = d
-		}
-	}
-	if mirror.Ingress != "direct" {
-		t.Fatalf("%+v", mirror)
 	}
 }
 
@@ -131,13 +119,12 @@ func TestAnUnusableFrameIsSettledNotThrown(t *testing.T) {
 		{ID: "1", Name: "DeploymentActive", Payload: "not json"},
 		{ID: "2", Name: "DeploymentActive", Payload: `{"environmentName":"dev"}`},
 		{ID: "3", Name: "ProjectCreated", Payload: `{"slug":"Not A Label"}`},
-		{ID: "4", Name: "PrivateEdgeAnnounced", Payload: `{"application":"qits-edge-private","tunnelAddress":"fd00::1"}`},
 	})
 	snap, err := p.Load(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.Deployments) != 0 || len(snap.Projects) != 0 || snap.Tunnel != "" {
+	if len(snap.Deployments) != 0 || len(snap.Projects) != 0 {
 		t.Fatalf("%+v", snap)
 	}
 }
@@ -181,12 +168,24 @@ func TestAPublicNameWithNoEndpointKeepsItsName(t *testing.T) {
 		t.Fatal("a deployment with no endpoint and no public name got a name")
 	}
 	c := &responder.Current{Model: m, Authoritative: true,
-		Node: []netip.Addr{netip.MustParseAddr("46.224.171.33")}, Tunnel: netip.MustParseAddr("100.96.0.1"),
-		VIP: func(string) (string, bool) { return "", false }}
+		Node: []netip.Addr{netip.MustParseAddr("46.224.171.33")},
+		VIP:  func(string) (string, bool) { return "", false }}
 	for _, view := range []responder.View{responder.Overlay, responder.Tunnel} {
 		ans := c.Ask(view, "public.qits.wohlben.eu.", dns.TypeA)
 		if ans.Rcode != dns.RcodeSuccess || len(ans.A) != 1 || ans.A[0].String() != "46.224.171.33" {
 			t.Errorf("%s view: %+v", view, ans)
+		}
+	}
+}
+
+// The private edge is gone (qits-3261): no listener reads its
+// PrivateEdgeAnnounced any more.
+func TestNoListenerReadsThePrivateEdge(t *testing.T) {
+	for _, l := range (&projection.Projection{}).Listeners() {
+		for _, n := range l.Names {
+			if n == "PrivateEdgeAnnounced" {
+				t.Fatalf("%s still reads %s", l.ConsumerID, n)
+			}
 		}
 	}
 }

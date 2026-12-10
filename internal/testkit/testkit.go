@@ -241,8 +241,8 @@ func Start(t testing.TB, records zone.Records) *Env {
 	if err := eng.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	deps := &api.Deps{Engine: eng, Reconciler: rec, DB: pool, Middleware: (&auth.Validator{IdpURL: idp.URL}).Middleware,
-		ZoneMode: config.Shadow, Log: log, Now: func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }}
+	deps := &api.Deps{Engine: eng, Reconciler: rec, Middleware: (&auth.Validator{IdpURL: idp.URL}).Middleware,
+		ZoneMode: config.Shadow, Log: log}
 	var probes health.Registry
 	srv := httptest.NewServer(server.New(deps, &probes))
 	t.Cleanup(srv.Close)
@@ -278,12 +278,12 @@ func (e *Env) Request(t testing.TB, method, path, bearer, body string) (*http.Re
 	return res, string(raw)
 }
 
-// Reset empties the projection and the overrides and forgets the VIPs, for
+// Reset empties the projection and forgets the VIPs, for
 // the next provider state.
 func (e *Env) Reset(t testing.TB) {
 	t.Helper()
 	_, err := e.DB.Exec(context.Background(),
-		"truncate dns_deployment, dns_project, dns_target; update dns_state set reached_head_at = null")
+		"truncate dns_deployment, dns_project; update dns_state set reached_head_at = null")
 	if err != nil {
 		t.Fatal(err)
 	}

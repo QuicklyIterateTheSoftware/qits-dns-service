@@ -1,32 +1,25 @@
 // Package api is the service's REST API under /dns/api (qits-3256 A5): the
-// records with their answers, the shadow report, and the break-glass target
-// override. Every call needs an idp bearer; qits:system is admitted to all.
+// records with their answers and the shadow report. Every call needs an idp
+// bearer; qits:system is admitted to all. The target override is gone
+// (qits-3261): every private name answers its service.
 package api
 
 import (
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/miekg/dns"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
-	"qits.wohlben.eu/qits-dns-service/internal/records"
 	"qits.wohlben.eu/qits-dns-service/internal/responder"
-	"qits.wohlben.eu/qits-dns-service/internal/store"
 	"qits.wohlben.eu/qits-dns-service/internal/zone"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 )
 
-// The roles of the two kinds of call; qits:system is always admitted.
-var (
-	ReadRoles  = []string{auth.RoleAgent, auth.RoleAdmin}
-	WriteRoles = []string{auth.RoleAdmin}
-)
+// ReadRoles may call the API; qits:system is always admitted.
+var ReadRoles = []string{auth.RoleAgent, auth.RoleAdmin}
 
 // Mux is what the routes register on.
 type Mux interface {
@@ -39,23 +32,18 @@ type Deps struct {
 	Engine *engine.Engine
 	// Reconciler gives the zone report.
 	Reconciler *zone.Reconciler
-	DB         store.DBTX
 	// Middleware checks the bearer and the roles: auth.Validator.Middleware.
 	Middleware func(roles ...string) func(http.Handler) http.Handler
 	// ZoneMode is shadow or write.
 	ZoneMode string
 	Log      *slog.Logger
-	// Now is the clock; time.Now when nil.
-	Now func() time.Time
 }
 
 // Register registers the API routes on mux.
 func Register(mux Mux, d *Deps) {
-	read, write := d.Middleware(ReadRoles...), d.Middleware(WriteRoles...)
+	read := d.Middleware(ReadRoles...)
 	mux.Handle("GET /dns/api/records", read(http.HandlerFunc(d.records)))
 	mux.Handle("GET /dns/api/shadow", read(http.HandlerFunc(d.shadow)))
-	mux.Handle("PUT /dns/api/targets/{application}", write(http.HandlerFunc(d.putTarget)))
-	mux.Handle("DELETE /dns/api/targets/{application}", write(http.HandlerFunc(d.deleteTarget)))
 }
 
 // Record is one row of GET /dns/api/records.
@@ -149,79 +137,6 @@ func (d *Deps) shadow(w http.ResponseWriter, _ *http.Request) {
 		s.At = &rep.At
 	}
 	JSON(w, http.StatusOK, s)
-}
-
-var application = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
-
-// TargetRequest is the body of PUT /dns/api/targets/{application}.
-type TargetRequest struct {
-	Environment string `json:"environment"`
-	Target      string `json:"target"`
-	Reason      string `json:"reason"`
-}
-
-func (d *Deps) putTarget(w http.ResponseWriter, r *http.Request) {
-	app := r.PathValue("application")
-	if !application.MatchString(app) {
-		http.Error(w, "the application is not an application name", http.StatusBadRequest)
-		return
-	}
-	var req TargetRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
-		http.Error(w, "the body is not a target request: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	// The edges are retired (qits-3261): every private name answers its
-	// service, so "service" is the only target left and an override changes
-	// no answer. The API stays until the CLI stops calling it.
-	if req.Target != records.TargetService {
-		http.Error(w, `target must be "service": the edges are retired`, http.StatusBadRequest)
-		return
-	}
-	if strings.TrimSpace(req.Reason) == "" {
-		http.Error(w, "a reason is required", http.StatusBadRequest)
-		return
-	}
-	who := ""
-	if c := auth.ClaimsFrom(r.Context()); c != nil {
-		who = c.Subject
-	}
-	now := time.Now
-	if d.Now != nil {
-		now = d.Now
-	}
-	err := store.New(d.DB).PutTarget(r.Context(), store.PutTargetParams{
-		Application: app, Environment: strings.TrimSpace(req.Environment), Target: req.Target,
-		Reason: strings.TrimSpace(req.Reason), SetBy: who, SetAt: pgtype.Timestamptz{Time: now().UTC(), Valid: true},
-	})
-	if err != nil {
-		d.fail(w, "storing a target", err)
-		return
-	}
-	d.Log.Info("target override set", "application", app, "environment", req.Environment, "target", req.Target, "reason", req.Reason, "by", who)
-	d.Engine.Poke()
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (d *Deps) deleteTarget(w http.ResponseWriter, r *http.Request) {
-	app := r.PathValue("application")
-	if !application.MatchString(app) {
-		http.Error(w, "the application is not an application name", http.StatusBadRequest)
-		return
-	}
-	env := strings.TrimSpace(r.URL.Query().Get("environment"))
-	if err := store.New(d.DB).DeleteTarget(r.Context(), store.DeleteTargetParams{Application: app, Environment: env}); err != nil {
-		d.fail(w, "clearing a target", err)
-		return
-	}
-	d.Log.Info("target override cleared", "application", app, "environment", env)
-	d.Engine.Poke()
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (d *Deps) fail(w http.ResponseWriter, what string, err error) {
-	d.Log.Error(what+" failed", "error", err)
-	w.WriteHeader(http.StatusInternalServerError)
 }
 
 // JSON writes v as a JSON response with status.

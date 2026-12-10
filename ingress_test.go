@@ -297,7 +297,7 @@ func TestDirectIngressAdmitsEveryCaller(t *testing.T) {
 		// challenges. Every /dns/api route needs a bearer, as before.
 		for _, c := range []struct{ method, path, body string }{
 			{"GET", "/dns/api/records", ""}, {"GET", "/dns/api/shadow", ""},
-			{"PUT", "/dns/api/targets/qits-ci", target}, {"DELETE", "/dns/api/targets/qits-ci", ""},
+			{"PUT", "/dns/api/targets/qits-ci", target},
 		} {
 			h := map[string]string{}
 			if c.body != "" {
@@ -326,18 +326,15 @@ func TestDirectIngressAdmitsEveryCaller(t *testing.T) {
 				}
 			}
 		}
-		// `qits dns targets set|delete`: qits:admin or qits:system; the
-		// route's roles still apply behind the gate.
+		// An old CLI's `qits dns targets set|delete` (qits-3261): the route
+		// is gone, so a valid credential passes the gate and gets 404.
 		for name, bearer := range map[string]string{"admin": admin, "system": system} {
-			if r := send(t, "PUT", base+"/dns/api/targets/qits-ci", map[string]string{"Authorization": "Bearer " + bearer, "body": target}); r.code != http.StatusNoContent {
+			if r := send(t, "PUT", base+"/dns/api/targets/qits-ci", map[string]string{"Authorization": "Bearer " + bearer, "body": target}); r.code != http.StatusNotFound {
 				t.Fatalf("%s %s set: %d %s", base, name, r.code, r.body)
 			}
-			if r := send(t, "DELETE", base+"/dns/api/targets/qits-ci", map[string]string{"Authorization": "Bearer " + bearer}); r.code != http.StatusNoContent {
+			if r := send(t, "DELETE", base+"/dns/api/targets/qits-ci", map[string]string{"Authorization": "Bearer " + bearer}); r.code != http.StatusNotFound {
 				t.Fatalf("%s %s delete: %d %s", base, name, r.code, r.body)
 			}
-		}
-		if r := send(t, "PUT", base+"/dns/api/targets/qits-ci", map[string]string{"Authorization": "Bearer " + testkit.LiveToken, "body": target}); r.code != http.StatusForbidden {
-			t.Fatalf("%s agent set: %d", base, r.code)
 		}
 
 		// A wrong credential: 401.

@@ -30,6 +30,8 @@ qits-2292 migration. The edges are retired (qits-3261): no name answers an edge 
 - `DeploymentActive.publicName: true` makes a private deployment's host public (a CNAME to node).
   That is qits-public's `public.qits.<domain>`: in both views it answers the node, as on the
   internet. Its internal address would be wrong: qits-public's VIP serves 8443, not 443.
+- There is no override of a target (qits-3261): `/dns/api/targets` answers 404, and V0003 dropped
+  its table.
 - The tunnel view forwards to the `nameserver` lines of its own `/etc/resolv.conf` (or
   `QITS_DNS_UPSTREAM`), over the transport the query came on. No answer in 2 s: SERVFAIL.
 
@@ -41,11 +43,6 @@ All need an idp bearer. `qits:system` is admitted to every one.
 |-----------------------------------------|--------------------------|-----------------------------------------------------|
 | `GET /dns/api/records`                  | qits:agent, qits:admin   | Every name with its answers in the zone and views   |
 | `GET /dns/api/shadow`                   | qits:agent, qits:admin   | The last zone diff                                  |
-| `PUT /dns/api/targets/{application}`    | qits:admin               | Store an override `{environment?, target: "service", reason}`; it changes no answer |
-| `DELETE /dns/api/targets/{application}` | qits:admin               | Clear a stored override (`?environment=`)           |
-
-The two target routes are left from the edges: every private name answers its service, so an
-override changes nothing. They stay until the CLI's `qits dns targets` commands are gone.
 | `GET /dns/q/health/live`, `/ready`      | none                     | Live: sockets bound, projection read. Ready adds the databases and the event catch-up |
 | `GET /dns/q/openapi`                    | none                     | `docs/openapi.yml`                                  |
 

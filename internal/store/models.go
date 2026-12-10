@@ -33,12 +33,3 @@ type DnsState struct {
 	ID            int16
 	ReachedHeadAt pgtype.Timestamptz
 }
-
-type DnsTarget struct {
-	Application string
-	Environment string
-	Target      string
-	Reason      string
-	SetBy       string
-	SetAt       pgtype.Timestamptz
-}

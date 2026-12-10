@@ -57,38 +57,37 @@ func answers(t *testing.T, env *testkit.Env, bearer, fqdn string) (string, strin
 	return "", ""
 }
 
-// The target routes stay for the CLI (qits-3261), but a stored override
-// changes no answer: every private name answers its service.
-func TestATargetSetThroughTheAPIChangesNoAnswer(t *testing.T) {
+// The target override is gone (qits-3261): its routes answer 404 to anyone,
+// an old CLI included, and its table is dropped. Every private name answers
+// its service.
+func TestTheTargetOverrideIsGone(t *testing.T) {
 	env := start(t)
 	admin := env.Idp.Mint(t, "qits:admin")
-	check := func(when string) {
-		t.Helper()
-		if target, tunnel := answers(t, env, admin, "ci.qits.wohlben.eu"); target != "service" || tunnel != "A 10.231.0.7" {
-			t.Fatal(when, target, tunnel)
+	for _, tc := range []struct{ method, bearer, body string }{
+		{"PUT", admin, `{"target":"service","reason":"x"}`},
+		{"DELETE", admin, ""},
+		{"PUT", "", `{"target":"service","reason":"x"}`},
+		{"GET", admin, ""},
+	} {
+		if res, body := env.Request(t, tc.method, "/dns/api/targets/qits-ci", tc.bearer, tc.body); res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s /dns/api/targets/qits-ci (bearer %v): %d %s, want 404", tc.method, tc.bearer != "", res.StatusCode, body)
 		}
 	}
-	check("before")
-	res, body := env.Request(t, "PUT", "/dns/api/targets/qits-ci", admin, `{"target":"service","reason":"the edge is down"}`)
-	if res.StatusCode != http.StatusNoContent {
-		t.Fatal(res.StatusCode, body)
-	}
-	if err := env.Engine.Reload(context.Background()); err != nil {
+	var table *string
+	if err := env.DB.QueryRow(context.Background(), "select to_regclass('dns_target')::text").Scan(&table); err != nil {
 		t.Fatal(err)
 	}
-	check("with an override")
-	res, _ = env.Request(t, "DELETE", "/dns/api/targets/qits-ci", admin, "")
-	if res.StatusCode != http.StatusNoContent {
-		t.Fatal(res.StatusCode)
+	if table != nil {
+		t.Errorf("the table %s is still there", *table)
 	}
-	_ = env.Engine.Reload(context.Background())
-	check("after")
+	if target, tunnel := answers(t, env, admin, "ci.qits.wohlben.eu"); target != "service" || tunnel != "A 10.231.0.7" {
+		t.Fatal(target, tunnel)
+	}
 }
 
 func TestTheRolesAreChecked(t *testing.T) {
 	env := start(t)
-	agent, system, none := env.Idp.Mint(t, "qits:agent"), env.Idp.Mint(t, "qits:system"), env.Idp.Mint(t)
-	body := `{"target":"service","reason":"x"}`
+	agent, none := env.Idp.Mint(t, "qits:agent"), env.Idp.Mint(t)
 	for _, tc := range []struct {
 		method, path, bearer, body string
 		want                       int
@@ -97,12 +96,6 @@ func TestTheRolesAreChecked(t *testing.T) {
 		{"GET", "/dns/api/records", none, "", 403},
 		{"GET", "/dns/api/records", agent, "", 200},
 		{"GET", "/dns/api/shadow", agent, "", 200},
-		{"PUT", "/dns/api/targets/qits-ci", agent, body, 403},
-		{"DELETE", "/dns/api/targets/qits-ci", agent, "", 403},
-		{"PUT", "/dns/api/targets/qits-ci", system, body, 204},
-		{"PUT", "/dns/api/targets/qits-ci", system, `{"target":"elsewhere","reason":"x"}`, 400},
-		{"PUT", "/dns/api/targets/qits-ci", system, `{"target":"edge"}`, 400},
-		{"PUT", "/dns/api/targets/Not_An_App", system, body, 400},
 	} {
 		if res, got := env.Request(t, tc.method, tc.path, tc.bearer, tc.body); res.StatusCode != tc.want {
 			t.Errorf("%s %s: %d %s, want %d", tc.method, tc.path, res.StatusCode, got, tc.want)
@@ -110,14 +103,11 @@ func TestTheRolesAreChecked(t *testing.T) {
 	}
 }
 
-// The edges are gone (qits-3261): a target "edge" is refused, and the
-// shadow report has no comparison with them.
-func TestNoEdgeTargetAndNoEdgeComparison(t *testing.T) {
+// The edges are gone (qits-3261): the shadow report has no comparison with
+// them.
+func TestNoEdgeComparison(t *testing.T) {
 	env := start(t)
 	system := env.Idp.Mint(t, "qits:system")
-	if res, body := env.Request(t, "PUT", "/dns/api/targets/qits-ci", system, `{"target":"edge","reason":"x"}`); res.StatusCode != http.StatusBadRequest {
-		t.Fatalf("target edge: %d %s", res.StatusCode, body)
-	}
 	res, body := env.Request(t, "GET", "/dns/api/shadow", system, "")
 	if res.StatusCode != http.StatusOK {
 		t.Fatal(res.StatusCode, body)

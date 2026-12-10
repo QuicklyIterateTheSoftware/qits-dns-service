@@ -77,9 +77,5 @@ func (s *states) handlers() map[string]func() params {
 			s.estate()
 			return params{}
 		},
-		"an application with a private host": func() params {
-			s.estate()
-			return params{"application": "qits-ci"}
-		},
 	}
 }

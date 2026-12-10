@@ -27,15 +27,15 @@ func TestOnlyTheOpenPathsPassTheGateAnonymously(t *testing.T) {
 	h := Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { served++ }),
 		Options{Gate: &auth.Normalizer{Validator: &auth.Validator{IdpURL: "http://127.0.0.1:1/idp"}}})
 	for path, passes := range map[string]bool{
-		"/dns/q/health":            true,
-		"/dns/q/health/live":       true,
-		"/dns/q/health/ready":      true,
-		"/dns/q/openapi":           true,
-		"/dns/q/health/live/x":     false,
-		"/dns/q/health/../../api":  false,
-		"/dns/api/records":         false,
-		"/dns/api/shadow":          false,
-		"/dns/api/targets/qits-ci": false,
+		"/dns/q/health":           true,
+		"/dns/q/health/live":      true,
+		"/dns/q/health/ready":     true,
+		"/dns/q/openapi":          true,
+		"/dns/q/health/live/x":    false,
+		"/dns/q/health/../../api": false,
+		"/dns/api/records":        false,
+		"/dns/api/shadow":         false,
+		"/dns/api/unknown":        false,
 	} {
 		served = 0
 		rec := httptest.NewRecorder()

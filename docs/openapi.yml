@@ -7,22 +7,13 @@ info:
   version: "1"
   description: >-
     The platform's DNS records: every composed name with its answers in the public zone and in
-    the two views (overlay, port 53; tunnel, port 5300), and the shadow report. The target
-    override is kept only until the CLI stops calling it: the edges are retired, so every
-    private name answers its service and an override changes no answer.
+    the two views (overlay, port 53; tunnel, port 5300), and the shadow report. Every
+    private name answers its service, every public one the node.
 components:
   securitySchemes:
     bearer:
       type: http
       scheme: bearer
-  parameters:
-    application:
-      name: application
-      in: path
-      required: true
-      description: The application name, as its deployments.yml deploys it
-      schema:
-        type: string
   schemas:
     Record:
       type: object
@@ -111,18 +102,6 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the last zone pass ran
-    TargetRequest:
-      type: object
-      required: [target, reason]
-      properties:
-        environment:
-          type: string
-          description: The environment the override holds in; absent or empty is every environment
-        target:
-          type: string
-          enum: [service]
-        reason:
-          type: string
 security:
   - bearer: []
 paths:
@@ -158,49 +137,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Shadow"
-        "401":
-          description: No valid bearer
-        "403":
-          description: The bearer's roles do not allow this
-  /dns/api/targets/{application}:
-    parameters:
-      - $ref: "#/components/parameters/application"
-    put:
-      operationId: setTarget
-      summary: Store a target override of an application's private names (no effect)
-      description: >-
-        Stored as data and changes no answer: the edges are retired, so "service" is the only
-        target and every private name answers it already. Kept until the CLI stops calling it.
-        Roles: qits:admin, qits:system.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/TargetRequest"
-      responses:
-        "204":
-          description: Set
-        "400":
-          description: The body is no target request, or the target or the reason is missing
-        "401":
-          description: No valid bearer
-        "403":
-          description: The bearer's roles do not allow this
-    delete:
-      operationId: clearTarget
-      summary: Clear a stored target override (no effect on the answers)
-      description: "Roles: qits:admin, qits:system."
-      parameters:
-        - name: environment
-          in: query
-          required: false
-          description: The environment of the override; absent is the every-environment override
-          schema:
-            type: string
-      responses:
-        "204":
-          description: Cleared, or there was none
         "401":
           description: No valid bearer
         "403":

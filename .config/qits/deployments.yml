@@ -56,7 +56,7 @@ dns_resolver: true
 # and public names are SERVFAIL. Its old name QITS_EDGE_DNS_NODE_ADDRESS is read for one release
 # when the new one is empty (qits-3261).
 
-# The service's own database (the projection, the target overrides), the eventstream outbox's
+# The service's own database (the projection), the eventstream outbox's
 # database (the catch-up rows of its three listeners), and its own idp service client.
 resources: postgresql:db, postgresql:eventstream:qits_dns_eventstream, idp:client
 

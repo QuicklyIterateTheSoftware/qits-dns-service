@@ -189,7 +189,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 
 	validator := auth.NewValidator()
 	deps := &api.Deps{
-		Engine: eng, Reconciler: reconciler, DB: pool,
+		Engine: eng, Reconciler: reconciler,
 		Middleware: validator.Middleware,
 		ZoneMode:   cfg.ZoneMode, Log: log,
 	}

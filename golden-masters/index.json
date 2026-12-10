@@ -40,48 +40,6 @@
           }
         }
       ]
-    },
-    {
-      "name": "an application with a private host",
-      "slug": "an-application-with-a-private-host",
-      "params": {
-        "application": "qits-ci"
-      },
-      "dependsOn": [],
-      "operations": [
-        {
-          "operationId": "setTarget",
-          "method": "PUT",
-          "path": "/dns/api/targets/{application}",
-          "status": 204,
-          "body": {
-            "target": "service",
-            "reason": "the edge is down"
-          },
-          "file": null,
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "shas": [],
-            "listFilteredTo": null
-          }
-        },
-        {
-          "operationId": "clearTarget",
-          "method": "DELETE",
-          "path": "/dns/api/targets/{application}",
-          "status": 204,
-          "file": null,
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "shas": [],
-            "listFilteredTo": null
-          }
-        }
-      ]
     }
   ]
 }

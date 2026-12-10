@@ -31,33 +31,6 @@
       "knownGap": null,
       "dtos": [],
       "operations": []
-    },
-    {
-      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsTarget",
-      "table": "dns_target",
-      "marking": "domain",
-      "reason": null,
-      "projectionOf": null,
-      "knownGap": null,
-      "dtos": [],
-      "operations": [
-        {
-          "operationId": "clearTarget",
-          "method": "DELETE",
-          "path": "/dns/api/targets/{application}",
-          "dto": null,
-          "kind": null,
-          "cardinality": "single"
-        },
-        {
-          "operationId": "setTarget",
-          "method": "PUT",
-          "path": "/dns/api/targets/{application}",
-          "dto": null,
-          "kind": null,
-          "cardinality": "single"
-        }
-      ]
     }
   ]
 }

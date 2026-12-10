@@ -58,9 +58,11 @@ const Landing = "landing"
 // projection knows it, env-less (the edge's HostEnvironments.PLATFORM_PROJECT).
 const PlatformProject = "qits"
 
-// retiredEdges are the retired edges (qits-3261). Their last DeploymentActive
-// stays in the event log, and the projection reads no retirement, so their
-// names are left out here; qits-edge-private's was edge.qits.
+// retiredEdges are the retired edges (qits-3261), left out by name. A
+// retirement normally needs no such list: the deployer's retire sends a
+// DeploymentActive with an empty snapshot, which removes the name. The
+// edges' retirement frames could not be confirmed in the log, so their
+// names (qits-edge-private's was edge.qits) are left out here as well.
 var retiredEdges = map[string]bool{"qits-edge": true, "qits-edge-private": true, "qits-edge-overlay": true}
 
 // IsRetiredEdge reports whether application is one of the retired edges.

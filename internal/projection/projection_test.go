@@ -178,6 +178,39 @@ func TestAPublicNameWithNoEndpointKeepsItsName(t *testing.T) {
 	}
 }
 
+// A retirement (qits deployments retire) needs no step here: the deployer
+// sends a DeploymentActive with an empty snapshot (no browserHost, no
+// version, no endpoints), newer than the last one, and the name goes. The
+// two frames are qits-artifacts' last deployment and its retirement, as the
+// deployer sent them on 2026-12-10.
+func TestARetirementRemovesTheName(t *testing.T) {
+	p := &projection.Projection{DB: testkit.Database(t), Log: testkit.Logger()}
+	replay(t, p, []eventstream.Frame{
+		{ID: "01a260cd-66bf-751d-a1d6-4b5f488338de", Name: "DeploymentActive", Payload: `{"apiDocsPath":"/artifacts/q/swagger-ui","applicationName":"qits-artifacts","browserHost":"registry-java","commitSha":"0b7d1d16580b74372b99b1ee01f6108d44576eea","containerName":"dev-qits-artifacts","deploymentId":"01a260cc-43fb-74b8-8bc9-74b51eef91ae","endpoints":[{"path":"/artifacts","upstreamHost":"dev-qits-artifacts","upstreamPort":8080},{"path":"/v2","upstreamHost":"dev-qits-artifacts","upstreamPort":8080}],"environmentId":"5a0a10fc-f971-4497-9e05-35a9893ee994","environmentName":"dev","exposure":"private","finishedAt":"2026-12-10T16:33:23.644289376Z","ingress":"direct","navigation":[],"projectId":"qits","version":"2026.1210.161942"}`},
+	})
+	build := func() *records.Model {
+		snap, err := p.Load(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return records.Build(records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev",
+			Projects: map[string]bool{"qits": false}, Deployments: snap.Deployments}, nil)
+	}
+	if _, ok := build().Lookup("registry-java.qits.wohlben.eu"); !ok {
+		t.Fatal("the deployed application has no name")
+	}
+	retire := eventstream.Frame{ID: "01a260ce-8840-728d-b126-0ff1c7ea6674", Name: "DeploymentActive", Payload: `{"applicationName":"qits-artifacts","deploymentId":"01a260cc-43fb-74b8-8bc9-74b51eef91ae","endpoints":[],"environmentId":"5a0a10fc-f971-4497-9e05-35a9893ee994","environmentName":"dev","exposure":"private","finishedAt":"2026-12-10T16:34:37.428584361Z","navigation":[],"projectId":"qits"}`}
+	replay(t, p, []eventstream.Frame{retire})
+	if n, ok := build().Lookup("registry-java.qits.wohlben.eu"); ok {
+		t.Fatalf("the retired application keeps its name: %+v", n)
+	}
+	// A replay of the older frame after the retirement brings nothing back.
+	replay(t, p, []eventstream.Frame{{ID: "01a260cd-66bf-751d-a1d6-4b5f488338de", Name: "DeploymentActive", Payload: `{"applicationName":"qits-artifacts","browserHost":"registry-java","environmentName":"dev","exposure":"private","finishedAt":"2026-12-10T16:33:23.644289376Z","endpoints":[{"path":"/v2"}]}`}})
+	if _, ok := build().Lookup("registry-java.qits.wohlben.eu"); ok {
+		t.Fatal("an older frame brought the retired name back")
+	}
+}
+
 // The private edge is gone (qits-3261): no listener reads its
 // PrivateEdgeAnnounced any more.
 func TestNoListenerReadsThePrivateEdge(t *testing.T) {

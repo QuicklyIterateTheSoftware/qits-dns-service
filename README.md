@@ -32,6 +32,11 @@ qits-2292 migration. The edges are retired (qits-3261): no name answers an edge 
   internet. Its internal address would be wrong: qits-public's VIP serves 8443, not 443.
 - There is no override of a target (qits-3261): `/dns/api/targets` answers 404, and V0003 dropped
   its table.
+- **A retired application loses its names with no step here.** `qits deployments retire` sends a
+  `DeploymentActive` with an empty snapshot (no `browserHost`, no `version`, no endpoints). It is
+  newer than the application's last one, so the application has no host and no name. The three
+  retired edges are also left out by name (`records.IsRetiredEdge`), in case their retirement
+  frames are missing from the log.
 - The tunnel view forwards to the `nameserver` lines of its own `/etc/resolv.conf` (or
   `QITS_DNS_UPSTREAM`), over the transport the query came on. No answer in 2 s: SERVFAIL.
 

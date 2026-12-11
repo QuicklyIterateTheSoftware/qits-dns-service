@@ -60,8 +60,8 @@ type Config struct {
 	// default 2s).
 	UpstreamTimeout time.Duration
 	// HetznerAPI is the RRSet API's base, ending in /v1/
-	// (QITS_DNS_HETZNER_API_URL, default the qits-egress gateway's hetzner
-	// route, http://<env>-qits-egress:8081/hetzner/v1/).
+	// (QITS_DNS_HETZNER_API_URL, default the qits-egress-goservice gateway's hetzner
+	// route, http://<env>-qits-egress-goservice:8081/hetzner/v1/).
 	HetznerAPI string
 	// HetznerTokenFile, when set, holds a Hetzner token sent as the bearer
 	// instead of the service's idp bearer (QITS_DNS_HETZNER_TOKEN_FILE): the
@@ -110,7 +110,7 @@ func Load() (Config, error) {
 		OverlayListen:    get("QITS_DNS_OVERLAY_LISTEN", ":53"),
 		TunnelListen:     get("QITS_DNS_TUNNEL_LISTEN", ":5300"),
 		Upstreams:        list(os.Getenv("QITS_DNS_UPSTREAM")),
-		HetznerAPI:       get("QITS_DNS_HETZNER_API_URL", "http://"+env+"-qits-egress:8081/hetzner/v1/"),
+		HetznerAPI:       get("QITS_DNS_HETZNER_API_URL", "http://"+env+"-qits-egress-goservice:8081/hetzner/v1/"),
 		HetznerTokenFile: strings.TrimSpace(os.Getenv("QITS_DNS_HETZNER_TOKEN_FILE")),
 	}
 	if c.Domain == "" {

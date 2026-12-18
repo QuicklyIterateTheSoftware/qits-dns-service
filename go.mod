@@ -6,7 +6,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/miekg/dns v1.1.73
-	qits.wohlben.eu/qits-certificates-golden-masters v0.20261212.94930
+	qits.wohlben.eu/qits-certificates-golden-masters v0.20261218.144305
 	qits.wohlben.eu/qits-events-golden-masters v0.20261212.95021
 	qits.wohlben.eu/qits-eventstream-golib v0.20261217.223435
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261215.110042

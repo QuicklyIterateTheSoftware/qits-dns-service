@@ -77,21 +77,22 @@ func TestAPublicNameAnswersTheNodeAndAPrivateNameItsService(t *testing.T) {
 	}
 }
 
-func TestMirrorAliasesArtifactsGoserviceDuringCutover(t *testing.T) {
-	// With qits-artifacts-goservice deployed on registry, mirror.qits routes to it even before
-	// qits-mirror is retired, and continues routing after qits-mirror is gone.
-	for _, withMirror := range []bool{true, false} {
-		deps := []Deployment{
+func TestArtifactsGoserviceDoesNotAliasMirrorAfterCutover(t *testing.T) {
+	// With qits-mirror retired and Phase 5 cutover complete, qits-artifacts-goservice no longer
+	// emits a mirror.<domain> alias when deployed on registry.
+	m := Build(State{
+		Domain:       "wohlben.eu",
+		Environments: []string{"dev"},
+		Default:      "dev",
+		Projects:     map[string]bool{"qits": false},
+		Deployments: []Deployment{
 			{Environment: "dev", Application: "qits-artifacts-goservice", Host: "registry", Exposure: "private"},
-		}
-		if withMirror {
-			deps = append(deps, Deployment{Environment: "dev", Application: "qits-mirror", Host: "mirror", Exposure: "private"})
-		}
-		m := Build(State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev",
-			Projects: map[string]bool{"qits": false}, Deployments: deps}, nil)
-		n, ok := m.Lookup("mirror.qits.wohlben.eu")
-		if !ok || n.Alias != "dev-qits-artifacts-goservice" || n.Application != "qits-artifacts-goservice" || n.Target != TargetService {
-			t.Fatalf("withMirror=%v: got %+v (ok=%v)", withMirror, n, ok)
-		}
+		},
+	}, nil)
+	if _, ok := m.Lookup("mirror.qits.wohlben.eu"); ok {
+		t.Fatalf("unexpected mirror.qits.wohlben.eu alias after Phase 5 removal")
+	}
+	if n, ok := m.Lookup("registry.qits.wohlben.eu"); !ok || n.Alias != "dev-qits-artifacts-goservice" || n.Target != TargetService {
+		t.Fatalf("registry.qits.wohlben.eu: got %+v (ok=%v)", n, ok)
 	}
 }

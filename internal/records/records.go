@@ -208,12 +208,6 @@ func build(s State, doors bool, deployments []Deployment, outside func(string)) 
 	slices.SortFunc(sorted, func(a, b Deployment) int {
 		return cmp.Or(cmp.Compare(a.Environment, b.Environment), cmp.Compare(a.Application, b.Application))
 	})
-	artifactsByEnv := map[string]bool{}
-	for _, d := range sorted {
-		if d.Application == "qits-artifacts-goservice" && d.Host == "registry" {
-			artifactsByEnv[d.Environment] = true
-		}
-	}
 	projects := sortedKeys(s.Projects)
 	for _, env := range served(s.Environments, s.Default) {
 		for _, project := range projects {
@@ -236,9 +230,6 @@ func build(s State, doors bool, deployments []Deployment, outside func(string)) 
 				if d.Environment != env || d.Host == "" || IsRetiredEdge(d.Application) {
 					continue
 				}
-				if d.Application == "qits-mirror" && d.Host == "mirror" && artifactsByEnv[env] {
-					continue
-				}
 				emit := func(hostLabel string) {
 					rel, ok := compose(auth, hostLabel, s.Domain, reported, outside)
 					if !ok {
@@ -252,10 +243,6 @@ func build(s State, doors bool, deployments []Deployment, outside func(string)) 
 					add(n)
 				}
 				emit(d.Host)
-				// Temporary Phase 2 cutover alias (qits-4207): route mirror.<auth> to qits-artifacts-goservice.
-				if d.Application == "qits-artifacts-goservice" && d.Host == "registry" {
-					emit("mirror")
-				}
 			}
 		}
 	}

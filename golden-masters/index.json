@@ -40,6 +40,33 @@
           }
         }
       ]
+    },
+    {
+      "name": "the names of one application",
+      "slug": "the-names-of-one-application",
+      "params": {
+        "application": "qits-ci"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listRecords",
+          "method": "GET",
+          "path": "/dns/api/records",
+          "query": {
+            "application": "{application}"
+          },
+          "status": 200,
+          "file": "the-names-of-one-application/listRecords.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "shas": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ]
 }

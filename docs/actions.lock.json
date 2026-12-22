@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "commands": {
+    "dns records": {
+      "args": [
+        {
+          "names": [
+            "--application"
+          ],
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

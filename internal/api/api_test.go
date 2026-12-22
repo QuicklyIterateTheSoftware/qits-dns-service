@@ -57,6 +57,32 @@ func answers(t *testing.T, env *testkit.Env, bearer, fqdn string) (string, strin
 	return "", ""
 }
 
+func TestTheRecordsOfOneApplication(t *testing.T) {
+	env := start(t)
+	agent := env.Idp.Mint(t, "qits:agent")
+	names := func(query string) []string {
+		res, body := env.Request(t, "GET", "/dns/api/records"+query, agent, "")
+		var rows []struct{ FQDN string }
+		if err := json.Unmarshal([]byte(body), &rows); err != nil || res.StatusCode != http.StatusOK || rows == nil {
+			t.Fatalf("%s: %d %s", query, res.StatusCode, body)
+		}
+		var out []string
+		for _, r := range rows {
+			out = append(out, r.FQDN)
+		}
+		return out
+	}
+	if got := names("?application=qits-ci"); len(got) != 1 || got[0] != "ci.qits.wohlben.eu" {
+		t.Error("qits-ci:", got)
+	}
+	if got := names("?application=nobody"); len(got) != 0 {
+		t.Error("nobody:", got)
+	}
+	if all := names(""); len(all) < 2 || len(names("?application=")) != len(all) {
+		t.Error("all:", all)
+	}
+}
+
 // The target override is gone (qits-3261): its routes answer 404 to anyone,
 // an old CLI included, and its table is dropped. Every private name answers
 // its service.

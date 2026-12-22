@@ -67,12 +67,13 @@ type Answers struct {
 	Overlay string  `json:"overlay"`
 }
 
-func (d *Deps) records(w http.ResponseWriter, _ *http.Request) {
+func (d *Deps) records(w http.ResponseWriter, r *http.Request) {
 	cur := d.Engine.Current()
 	if cur == nil {
 		http.Error(w, "the projection has not been read yet", http.StatusServiceUnavailable)
 		return
 	}
+	application := strings.TrimSpace(r.URL.Query().Get("application"))
 	inZone := map[string][]string{}
 	if plan, ok := d.Engine.Plan(); ok {
 		for _, want := range plan.Wants() {
@@ -81,6 +82,9 @@ func (d *Deps) records(w http.ResponseWriter, _ *http.Request) {
 	}
 	out := []Record{}
 	for _, n := range cur.Model.Names {
+		if application != "" && n.Application != application {
+			continue
+		}
 		r := Record{Name: n.Name, FQDN: n.FQDN, Exposure: n.Exposure, Environment: nullable(n.Environment),
 			Application: nullable(n.Application), Target: n.Target, Source: n.Source,
 			Answers: Answers{

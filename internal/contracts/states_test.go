@@ -77,5 +77,9 @@ func (s *states) handlers() map[string]func() params {
 			s.estate()
 			return params{}
 		},
+		"the names of one application": func() params {
+			s.estate()
+			return params{"application": "qits-ci"}
+		},
 	}
 }

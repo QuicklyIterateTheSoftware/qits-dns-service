@@ -102,6 +102,12 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the last zone pass ran
+x-qits-action-groups:
+  dns:
+    summary: "The platform's DNS records in qits-dns: every name with what it answers in the public zone and in its two views, and the shadow report of what it would change."
+    notes:
+      - "The views: overlay (port 53) answers containers on qits-private; tunnel (port 5300) answers WireGuard peers through 100.96.0.1. A private name answers the service's own address (target service); a public name answers the node (target node)."
+      - "qits-dns is a private app: on a workstation it answers through `qits network-access up`."
 x-qits-subtrees:
   /dns/q/:
     get:
@@ -112,6 +118,27 @@ paths:
     get:
       operationId: listRecords
       summary: Every composed name with its answers
+      x-qits-action:
+        version: 1
+        command: dns records
+        summary: "List every name qits-dns knows, sorted by name: its exposure, environment and application, its target (node or service) and where that came from (platform or deployment), and what it answers in the public zone, the tunnel view and the overlay view."
+        notes:
+          - "An answer is \"A <address>[,...]\", \"CNAME <name>\", or an rcode (SERVFAIL until the service has read its events once). An empty zone answer means nothing is written for the name."
+          - "HTTP 503: the service has not read its projection yet; try again shortly."
+        examples:
+          - "qits dns records"
+          - "qits dns records --application qits-ci"
+          - "qits dns records -o json"
+        args:
+          application: { completes: deployments applications }
+        output:
+          columns: [name, exposure, environment, application, target, source, answers.zone, answers.tunnel, answers.overlay]
+      parameters:
+        - name: application
+          description: "Only the names of this application, as its deployments.yml names it: qits-ci."
+          in: query
+          schema:
+            type: string
       security:
         - bearer: [qits:admin, qits:agent, qits:system]
       responses:

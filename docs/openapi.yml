@@ -102,14 +102,18 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the last zone pass ran
-security:
-  - bearer: []
+x-qits-subtrees:
+  /dns/q/:
+    get:
+      operationId: probes
+      x-qits-open: Health probes and this document.
 paths:
   /dns/api/records:
     get:
       operationId: listRecords
       summary: Every composed name with its answers
-      description: "Roles: qits:agent, qits:admin, qits:system."
+      security:
+        - bearer: [qits:admin, qits:agent, qits:system]
       responses:
         "200":
           description: The names, sorted by name
@@ -129,7 +133,8 @@ paths:
     get:
       operationId: getShadow
       summary: The zone diff of the last pass
-      description: "Roles: qits:agent, qits:admin, qits:system."
+      security:
+        - bearer: [qits:admin, qits:agent, qits:system]
       responses:
         "200":
           description: The shadow report

@@ -100,6 +100,7 @@ func (d *Deps) ListRecords(_ context.Context, call apigen.ListRecordsCall) (none
 			Answers: apigen.Answers{
 				Tunnel:  cur.Ask(responder.Tunnel, n.FQDN, dns.TypeA).String(),
 				Overlay: cur.Ask(responder.Overlay, n.FQDN, dns.TypeA).String(),
+				Zone:    nil,
 			}}
 		if z, ok := inZone[n.Name]; ok {
 			s := strings.Join(z, "; ")
@@ -137,9 +138,9 @@ func (d *Deps) GetShadow(context.Context, apigen.GetShadowCall) (none apigen.Get
 func changes(in []zone.Change) ([]apigen.Change, error) {
 	out := make([]apigen.Change, 0, len(in))
 	for _, c := range in {
-		dto := apigen.Change{Name: c.Name, Values: c.Values}
-		var err error
-		if dto.Type, err = apigen.ParseChangeType(c.Type); err == nil && c.Exposure != "" {
+		kind, err := apigen.ParseChangeType(c.Type)
+		dto := apigen.Change{Name: c.Name, Type: kind, Values: c.Values}
+		if err == nil && c.Exposure != "" {
 			dto.Exposure, err = apigen.ParseExposure(c.Exposure)
 		}
 		if err != nil {
@@ -164,7 +165,7 @@ func nameSources(in *engine.Sources) (*apigen.NameSources, error) {
 		dto := apigen.NameSourceProject{Project: p.Project, Known: p.Known,
 			Sources: make([]apigen.NameSourceProjectSourcesItem, 0, len(p.Sources)), Ignored: make([]apigen.NameSourceProjectIgnoredItem, 0, len(p.Ignored))}
 		for _, s := range p.Sources {
-			source := apigen.NameSourceProjectSourcesItem{Application: s.Application, Path: s.Path, Listed: s.Listed, ReadAt: s.ReadAt, TriedAt: s.TriedAt, Error: s.Error}
+			source := apigen.NameSourceProjectSourcesItem{Application: s.Application, Path: s.Path, Listed: s.Listed, ReadAt: s.ReadAt, TriedAt: s.TriedAt, Error: s.Error, Names: nil}
 			if s.Names != nil {
 				n := int64(*s.Names)
 				source.Names = &n

@@ -177,6 +177,7 @@ The idp client, the database and the eventstream database come from the deployer
 
 ## Building and tests
 
+    go run qits.wohlben.eu/qits-integrations-golib/openapigen generate   # after a change in docs/openapi.yml
     go vet ./... && go test ./...
 
 - No test skips. The tests that need Postgres start an embedded one per package (`pgtest`). They

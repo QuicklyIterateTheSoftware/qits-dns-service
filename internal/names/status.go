@@ -9,30 +9,30 @@ import (
 
 // ProjectStatus is one project's sources, as the API shows them.
 type ProjectStatus struct {
-	Project string `json:"project"`
+	Project string
 	// Known is false while no event said which sources the project has.
-	Known   bool           `json:"known"`
-	Sources []SourceStatus `json:"sources"`
+	Known   bool
+	Sources []SourceStatus
 	// Ignored are what events said of the platform's own project and was not
 	// followed.
-	Ignored []projection.Ignored `json:"ignored"`
+	Ignored []projection.Ignored
 }
 
 // SourceStatus is one source, how its last read went and what it may not
 // give.
 type SourceStatus struct {
-	Application string `json:"application"`
-	Path        string `json:"path"`
+	Application string
+	Path        string
 	// Listed is false for a source that the wrapper no longer lists, whose
 	// names stay until every one it lists has given a list.
-	Listed bool `json:"listed"`
+	Listed bool
 	// Names is how many names its last valid list has; null before the first.
-	Names *int `json:"names"`
+	Names *int
 	// ReadAt is when that list was read, TriedAt when the source was last asked.
-	ReadAt  *time.Time `json:"readAt"`
-	TriedAt *time.Time `json:"triedAt"`
+	ReadAt  *time.Time
+	TriedAt *time.Time
 	// Error is why the last attempt gave no valid list; null when it did.
-	Error *string `json:"error"`
+	Error *string
 }
 
 // Status is what is known of every project's sources.

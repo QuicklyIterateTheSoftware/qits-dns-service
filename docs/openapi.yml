@@ -1,5 +1,7 @@
 # The qits-dns REST API (qits-3256). Every call needs an idp bearer; qits:system is admitted to
-# every operation. contracts.CheckOpenAPI (internal/contracts) holds this file to the routes.
+# every operation. Edit by hand, then run openapigen (README.md): internal/apigen, the types and
+# routes the service is made of, is generated from it. Properties stand in the order they are
+# sent, and required says that a field is always there (qits-4859).
 ---
 openapi: 3.1.0
 info:
@@ -15,6 +17,9 @@ components:
       type: http
       scheme: bearer
   schemas:
+    Exposure:
+      type: string
+      enum: [public, private]
     Record:
       type: object
       required: [name, fqdn, exposure, environment, application, target, source, answers]
@@ -25,8 +30,7 @@ components:
         fqdn:
           type: string
         exposure:
-          type: string
-          enum: [public, private]
+          $ref: "#/components/schemas/Exposure"
         environment:
           type: [string, "null"]
         application:
@@ -73,8 +77,7 @@ components:
           items:
             type: string
         exposure:
-          type: string
-          enum: [public, private]
+          $ref: "#/components/schemas/Exposure"
         ttl:
           type: integer
     Finding:
@@ -101,22 +104,6 @@ components:
         known:
           type: boolean
           description: Whether an event said which name sources the project's wrapper lists
-        ignored:
-          type: array
-          description: >-
-            What events said of the platform's own project and qits-dns did not follow, because it
-            would take every name of the platform away; until a newer event says otherwise
-          items:
-            type: object
-            required: [statement, at]
-            properties:
-              statement:
-                type: string
-                enum: [no-source, deleted]
-              at:
-                type: string
-                format: date-time
-                description: When the event said so
         sources:
           type: array
           description: In the wrapper's order
@@ -147,6 +134,22 @@ components:
               error:
                 type: [string, "null"]
                 description: Why the last attempt gave no valid list; the list before it stays
+        ignored:
+          type: array
+          description: >-
+            What events said of the platform's own project and qits-dns did not follow, because it
+            would take every name of the platform away; until a newer event says otherwise
+          items:
+            type: object
+            required: [statement, at]
+            properties:
+              statement:
+                type: string
+                enum: [no-source, deleted]
+              at:
+                type: string
+                format: date-time
+                description: When the event said so
     NameSources:
       type: [object, "null"]
       description: How the name sources do, and which of their names are not used
@@ -256,7 +259,7 @@ paths:
         "403":
           description: The bearer's roles do not allow this
         "503":
-          description: The projection has not been read yet
+          description: The projection has not been read yet, as plain text
   /dns/api/shadow:
     get:
       operationId: getShadow

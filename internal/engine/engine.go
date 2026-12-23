@@ -158,9 +158,9 @@ func (e *Engine) Reload(ctx context.Context) error {
 
 // Sources are how the name sources do, and which of their names are not used.
 type Sources struct {
-	Projects []names.ProjectStatus `json:"projects"`
-	Refused  []records.Finding     `json:"refused"`
-	Clashes  []records.Finding     `json:"clashes"`
+	Projects []names.ProjectStatus
+	Refused  []records.Finding
+	Clashes  []records.Finding
 }
 
 // Sources are the state of the name sources at the last load; nil before it.

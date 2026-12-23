@@ -32,27 +32,27 @@ type Input struct {
 
 // Change is one write a pass made, or in shadow would make.
 type Change struct {
-	Name     string   `json:"name"`
-	Type     string   `json:"type"`
-	Values   []string `json:"values,omitempty"`
-	Exposure string   `json:"exposure,omitempty"`
-	TTL      int      `json:"ttl,omitempty"`
+	Name     string
+	Type     string
+	Values   []string
+	Exposure string
+	TTL      int
 }
 
 // Report is the last pass: the zone writes it made (write mode) or would
 // make (shadow mode).
 type Report struct {
-	Mode   string   `json:"-"`
-	Create []Change `json:"create"`
-	Set    []Change `json:"set"`
-	Delete []Change `json:"delete"`
+	Mode   string
+	Create []Change
+	Set    []Change
+	Delete []Change
 	// Kept are records with this service's label at a name that no source
 	// gives, and that none ever gave: the bootstrap wrote them, or a version
 	// before the name sources. They stay as they are.
-	Kept []Change  `json:"kept"`
-	At   time.Time `json:"-"`
+	Kept []Change
+	At   time.Time
 	// Seed is true when the pass was a seed pass.
-	Seed bool `json:"-"`
+	Seed bool
 }
 
 // Reconciler converges the owned RRSets of the zone on the plan.

@@ -37,10 +37,10 @@ type ProjectSources struct {
 
 // Finding is one name of a source that is not used, and why.
 type Finding struct {
-	Project     string `json:"project"`
-	Application string `json:"application"`
-	Name        string `json:"name"`
-	Reason      string `json:"reason"`
+	Project     string
+	Application string
+	Name        string
+	Reason      string
 }
 
 // Findings are what FromSources left out.

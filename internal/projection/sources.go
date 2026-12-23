@@ -94,8 +94,8 @@ type ProjectNames struct {
 // Ignored is a statement of an event that was not followed.
 type Ignored struct {
 	// Statement is no-source or deleted.
-	Statement string    `json:"statement"`
-	At        time.Time `json:"at"`
+	Statement string
+	At        time.Time
 }
 
 // SourceState is one source and what is stored of it.

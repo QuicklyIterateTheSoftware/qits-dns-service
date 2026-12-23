@@ -30,6 +30,10 @@ No test skips. The Postgres tests start an embedded Postgres; a test package tha
   aliases or networks (`deployments_test.go`).
 - **Events through local DTOs** (`internal/projection`); never a vocabulary module.
 - **No auth bypass**, not even in tests: the fake idp signs real tokens. Roles, not client lists.
+- **`docs/openapi.yml` is the source of the API.** `internal/apigen`, the types and routes, is generated
+  from it: `go run qits.wohlben.eu/qits-integrations-golib/openapigen generate`, committed with it
+  (qits-4859). The release refuses stale code, and any route registered by hand that `openapigen.yaml`
+  does not name with a reason.
 - **Contracts are the library's.** A new outbound call needs a pact row or an exclusion with a
   reason (`TestEveryCallHasAPact`); a new route needs its operation in `docs/openapi.yml` and a
   golden master.

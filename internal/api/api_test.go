@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-dns-service/internal/api"
+	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 	"qits.wohlben.eu/qits-dns-service/internal/testkit"
@@ -153,5 +156,19 @@ func TestNoEdgeComparison(t *testing.T) {
 	}
 	if target, tunnel := answers(t, env, system, "ci.qits.wohlben.eu"); target != "service" || tunnel != "A 10.231.0.7" {
 		t.Fatal(target, tunnel)
+	}
+}
+
+// Before the projection has been read once, the records are away, and the answer says so in text.
+func TestTheRecordsBeforeTheFirstRead(t *testing.T) {
+	d := &api.Deps{Engine: &engine.Engine{}, Middleware: func(...string) func(http.Handler) http.Handler {
+		return func(next http.Handler) http.Handler { return next }
+	}}
+	mux := http.NewServeMux()
+	api.Register(mux, d)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/dns/api/records", nil))
+	if w.Code != http.StatusServiceUnavailable || w.Body.String() != "the projection has not been read yet\n" || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Errorf("%d %q %v", w.Code, w.Body, w.Header())
 	}
 }

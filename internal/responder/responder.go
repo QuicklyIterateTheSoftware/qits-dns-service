@@ -14,7 +14,8 @@
 // the zone is SERVFAIL, so docker falls through to the next resolver. An
 // unknown name is never NXDOMAIN: the records the owner keeps by hand still
 // answer as public DNS answers them. A record type other than A is NOERROR
-// with no answer.
+// with no answer, but for the IPv6 addresses a name source stated, which
+// AAAA answers.
 package responder
 
 import (
@@ -56,17 +57,38 @@ type Current struct {
 	Node []netip.Addr
 	// VIP is a wire alias's service VIP.
 	VIP func(alias string) (string, bool)
+	// Host are the addresses of a CNAME's target that Model does not hold.
+	Host func(name string) ([]netip.Addr, bool)
 }
 
 // Answer is the outcome of one question.
 type Answer struct {
 	Rcode int
-	A     []netip.Addr
-	TTL   uint32
+	// A are the addresses of the asked type: IPv4 for A, IPv6 for AAAA.
+	A   []netip.Addr
+	TTL uint32
 	// Forward is true when the query goes upstream as it came.
 	Forward bool
 	// Authoritative is true for an answer from the zone.
 	Authoritative bool
+}
+
+// String is the answer to an A question: "A <address>[,...]", "forwarded",
+// or the rcode.
+func (a Answer) String() string {
+	switch {
+	case a.Forward:
+		return "forwarded"
+	case a.Rcode != dns.RcodeSuccess:
+		return dns.RcodeToString[a.Rcode]
+	case len(a.A) == 0:
+		return "NOERROR"
+	}
+	var s []string
+	for _, ip := range a.A {
+		s = append(s, ip.String())
+	}
+	return "A " + strings.Join(s, ",")
 }
 
 // Ask answers one question in view.
@@ -92,40 +114,23 @@ func (c *Current) Ask(view View, qname string, qtype uint16) Answer {
 	if !ok {
 		return unknown
 	}
-	addrs, ttl := c.addresses(view, n)
-	if addrs == nil {
+	all, service, err := c.Model.Resolve(n, records.Lookups{Node: c.Node, VIP: c.VIP, Host: c.Host})
+	if err != nil {
 		return Answer{Rcode: dns.RcodeServerFailure}
 	}
-	if qtype != dns.TypeA {
-		return Answer{Rcode: dns.RcodeSuccess, Authoritative: true}
-	}
-	return Answer{Rcode: dns.RcodeSuccess, A: addrs, TTL: ttl, Authoritative: true}
-}
-
-// addresses are n's A answers in view and their TTL; nil when not known.
-func (c *Current) addresses(view View, n records.Name) ([]netip.Addr, uint32) {
-	if n.Exposure != records.Private {
-		if len(c.Node) == 0 {
-			return nil, 0
+	ans := Answer{Rcode: dns.RcodeSuccess, Authoritative: true}
+	for _, a := range all {
+		if qtype == dns.TypeA && a.Is4() || qtype == dns.TypeAAAA && a.Is6() {
+			ans.A = append(ans.A, a)
 		}
-		return c.Node, TTL
 	}
-	if a, ok := c.vip(n.Alias); ok {
-		return []netip.Addr{a}, ServiceTTL
+	if len(ans.A) > 0 {
+		ans.TTL = TTL
+		if service {
+			ans.TTL = ServiceTTL
+		}
 	}
-	return nil, 0
-}
-
-func (c *Current) vip(alias string) (netip.Addr, bool) {
-	if c.VIP == nil || alias == "" {
-		return netip.Addr{}, false
-	}
-	s, ok := c.VIP(alias)
-	if !ok {
-		return netip.Addr{}, false
-	}
-	a, err := netip.ParseAddr(s)
-	return a, err == nil && a.Is4()
+	return ans
 }
 
 // Server answers one view on UDP and TCP.
@@ -210,10 +215,12 @@ func (s *Server) serve(w dns.ResponseWriter, req *dns.Msg) {
 	resp.SetRcode(req, ans.Rcode)
 	resp.Authoritative = ans.Authoritative
 	for _, a := range ans.A {
-		resp.Answer = append(resp.Answer, &dns.A{
-			Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ans.TTL},
-			A:   a.AsSlice(),
-		})
+		hdr := dns.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: dns.ClassINET, Ttl: ans.TTL}
+		if a.Is4() {
+			resp.Answer = append(resp.Answer, &dns.A{Hdr: hdr, A: a.AsSlice()})
+		} else {
+			resp.Answer = append(resp.Answer, &dns.AAAA{Hdr: hdr, AAAA: a.AsSlice()})
+		}
 	}
 	if s.Log != nil && s.Log.Enabled(context.Background(), slog.LevelDebug) {
 		s.Log.Debug("DNS query", "view", s.View, "name", q.Name, "type", dns.TypeToString[q.Qtype], "from", w.RemoteAddr().String(),

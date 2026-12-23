@@ -1,0 +1,138 @@
+package records
+
+import (
+	"net/netip"
+	"regexp"
+	"strings"
+)
+
+// SourceName is one name a name source gives (qits-4992), relative to its
+// project's own domain, which is "@". Exactly one of Addresses, Service and
+// CNAME is set.
+type SourceName struct {
+	Name      string   `json:"name"`
+	Exposure  string   `json:"exposure"`
+	Addresses []string `json:"addresses,omitempty"`
+	Service   string   `json:"service,omitempty"`
+	CNAME     string   `json:"cname,omitempty"`
+}
+
+// SourceList is the last valid list of one source.
+type SourceList struct {
+	Application string
+	Path        string
+	Names       []SourceName
+}
+
+// ProjectSources are the lists of the sources a project's wrapper states, in
+// its order.
+type ProjectSources struct {
+	Project string
+	Lists   []SourceList
+}
+
+// Finding is one name of a source that is not used, and why.
+type Finding struct {
+	Project     string `json:"project"`
+	Application string `json:"application"`
+	Name        string `json:"name"`
+	Reason      string `json:"reason"`
+}
+
+// Findings are what FromSources left out.
+type Findings struct {
+	// Refused are names a source may not give.
+	Refused []Finding
+	// Clashes are names a source listed earlier gives already.
+	Clashes []Finding
+}
+
+var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// ZoneName is n's name relative to the zone, or why project may not give n.
+// A source names things under its own project only, and plain host names only:
+// never a wildcard and never a label with an underscore, such as the
+// _acme-challenge records of the certificates.
+func ZoneName(domain, project string, n SourceName) (name, refused string) {
+	switch {
+	case strings.HasSuffix(n.Name, "."), n.Name == domain, strings.HasSuffix(n.Name, "."+domain):
+		return "", "a full name: a source gives names relative to its own project"
+	case n.Name == Apex && project == NodeLabel:
+		return "", "node.<domain> is the node's own name"
+	}
+	name = project
+	if n.Name != Apex {
+		for _, l := range strings.Split(n.Name, ".") {
+			if !hostLabel.MatchString(l) {
+				return "", "not a host name"
+			}
+		}
+		name = n.Name + "." + project
+	}
+	if len(name)+1+len(domain) > 253 {
+		return "", "the full name is too long"
+	}
+	for _, v := range n.Addresses {
+		a, err := netip.ParseAddr(v)
+		if err != nil || a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() || a.IsLinkLocalUnicast() || a == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+			return "", "no address another host can reach: " + v
+		}
+	}
+	return name, ""
+}
+
+// FromSources is the model of the names the sources give, beside the node and
+// the apex, whose origin is this service's own setting
+// (QITS_DNS_NODE_ADDRESS). The source listed first wins a clash. environment
+// is the prefix of the service names, which gives a name its application.
+func FromSources(domain, environment string, projects []ProjectSources) (*Model, Findings) {
+	names := map[string]Name{
+		NodeLabel: {Name: NodeLabel, Kind: KindNode, Exposure: Public, Target: TargetNode, Source: SourcePlatform},
+		Apex:      {Name: Apex, Kind: KindApex, Exposure: Public, Target: TargetNode, Source: SourcePlatform},
+	}
+	owner := map[string]string{}
+	var out Findings
+	var slugs []string
+	for _, p := range projects {
+		slugs = append(slugs, p.Project)
+		for _, l := range p.Lists {
+			for _, s := range l.Names {
+				finding := Finding{Project: p.Project, Application: l.Application, Name: s.Name}
+				rel, refused := ZoneName(domain, p.Project, s)
+				if refused != "" {
+					finding.Reason = refused
+					out.Refused = append(out.Refused, finding)
+					continue
+				}
+				if first, taken := owner[rel]; taken {
+					finding.Reason = "given by " + first + " already, which is listed first"
+					out.Clashes = append(out.Clashes, finding)
+					continue
+				}
+				owner[rel] = l.Application
+				n := Name{Name: rel, Kind: KindHost, Exposure: s.Exposure, Source: SourceNames}
+				if s.Name == Apex {
+					n.Kind = KindDoor
+				}
+				switch {
+				case s.Service != "":
+					n.Target, n.Alias = TargetService, s.Service
+					if app, ok := strings.CutPrefix(s.Service, environment+"-"); ok {
+						n.Environment, n.Application = environment, app
+					}
+				case len(s.Addresses) > 0:
+					n.Target, n.Addresses = TargetAddresses, s.Addresses
+				case s.CNAME == NodeLabel+"."+domain:
+					// What every composed public name is.
+					n.Target = TargetNode
+				default:
+					n.Target, n.CNAME = TargetCNAME, s.CNAME
+				}
+				names[rel] = n
+			}
+		}
+	}
+	m := index(domain, names)
+	m.Projects = slugs
+	return m, out
+}

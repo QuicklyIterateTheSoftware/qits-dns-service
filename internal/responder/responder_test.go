@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"strconv"
 	"testing"
 	"time"
 
@@ -199,5 +200,74 @@ func TestAnUpstreamThatDoesNotAnswerIsSERVFAIL(t *testing.T) {
 	r, _, err := (&dns.Client{Timeout: 2 * time.Second}).Exchange(q, s.UDPAddr())
 	if err != nil || r.Rcode != dns.RcodeServerFailure {
 		t.Fatal(r, err)
+	}
+}
+
+// A CNAME of a name source answers the addresses at its end, since the views
+// answer addresses; AAAA answers the IPv6 addresses a source stated.
+func TestTheTargetsOfANameSourceAreAnsweredWithAddresses(t *testing.T) {
+	give := func(n string, s records.SourceName) records.SourceName {
+		s.Name, s.Exposure = n, "private"
+		return s
+	}
+	m, _ := records.FromSources("wohlben.eu", "dev", []records.ProjectSources{{Project: "acme", Lists: []records.SourceList{{Names: []records.SourceName{
+		give("both", records.SourceName{Addresses: []string{"10.0.0.1", "10.0.0.2", "fd00::1"}}),
+		give("six", records.SourceName{Addresses: []string{"fd00::2"}}),
+		give("to-six", records.SourceName{CNAME: "six.acme.wohlben.eu"}),
+		give("to-node", records.SourceName{CNAME: "node.wohlben.eu"}),
+		give("api", records.SourceName{Service: "dev-api"}),
+		give("to-api", records.SourceName{CNAME: "api.acme.wohlben.eu"}),
+		give("out", records.SourceName{CNAME: "www.example.org"}),
+		give("gone", records.SourceName{CNAME: "gone.example.org"}),
+		give("loop", records.SourceName{CNAME: "loop.acme.wohlben.eu"}),
+	}}}}})
+	c := &Current{Model: m, Authoritative: true, Node: []netip.Addr{netip.MustParseAddr("46.224.171.33")},
+		VIP: func(a string) (string, bool) { return "10.231.0.3", a == "dev-api" },
+		Host: func(n string) ([]netip.Addr, bool) {
+			if n == "www.example.org" {
+				return []netip.Addr{netip.MustParseAddr("192.0.2.9")}, true
+			}
+			return nil, false
+		}}
+	s := &Server{View: Overlay, Addr: "127.0.0.1:0", Current: func() *Current { return c }}
+	if err := s.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Shutdown(context.Background())
+	for _, tc := range []struct{ name, a, aaaa string }{
+		{"both", "10.0.0.1 10.0.0.2 30", "fd00::1 30"},
+		{"six", "NOERROR", "fd00::2 30"},
+		{"to-six", "NOERROR", "fd00::2 30"},
+		{"to-node", "46.224.171.33 30", "NOERROR"},
+		{"to-api", "10.231.0.3 10", "NOERROR"},
+		{"out", "192.0.2.9 30", "NOERROR"},
+		{"gone", "SERVFAIL", "SERVFAIL"},
+		{"loop", "SERVFAIL", "SERVFAIL"},
+	} {
+		for typ, want := range map[uint16]string{dns.TypeA: tc.a, dns.TypeAAAA: tc.aaaa} {
+			q := new(dns.Msg)
+			q.SetQuestion(tc.name+".acme.wohlben.eu.", typ)
+			r, err := dns.Exchange(q, s.UDPAddr())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			for _, rr := range r.Answer {
+				switch rr := rr.(type) {
+				case *dns.A:
+					got += rr.A.String() + " "
+				case *dns.AAAA:
+					got += rr.AAAA.String() + " "
+				}
+			}
+			if len(r.Answer) > 0 {
+				got += strconv.Itoa(int(r.Answer[0].Header().Ttl))
+			} else {
+				got = dns.RcodeToString[r.Rcode]
+			}
+			if got != want {
+				t.Errorf("%s %s: %s, want %s", tc.name, dns.TypeToString[typ], got, want)
+			}
+		}
 	}
 }

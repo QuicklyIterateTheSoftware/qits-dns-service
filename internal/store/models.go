@@ -20,6 +20,13 @@ type DnsDeployment struct {
 	FinishedAt  pgtype.Timestamptz
 }
 
+type DnsGivenName struct {
+	Name         string
+	Project      string
+	Application  string
+	FirstGivenAt pgtype.Timestamptz
+}
+
 type DnsProject struct {
 	Slug                 string
 	ProjectID            string
@@ -27,6 +34,24 @@ type DnsProject struct {
 	SupportsEnvironments bool
 	EventID              string
 	OccurredAt           pgtype.Timestamptz
+}
+
+type DnsProjectSource struct {
+	Slug       string
+	ProjectID  string
+	Sources    []byte
+	EventID    string
+	OccurredAt pgtype.Timestamptz
+}
+
+type DnsSourceList struct {
+	Project     string
+	Application string
+	Path        string
+	Names       []byte
+	AskedAt     pgtype.Timestamptz
+	TriedAt     pgtype.Timestamptz
+	Error       string
 }
 
 type DnsState struct {

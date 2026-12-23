@@ -19,9 +19,11 @@ import (
 
 	"qits.wohlben.eu/qits-dns-service/internal/api"
 	internalcert "qits.wohlben.eu/qits-dns-service/internal/certificate"
+	"qits.wohlben.eu/qits-dns-service/internal/compare"
 	"qits.wohlben.eu/qits-dns-service/internal/config"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/ingress"
+	"qits.wohlben.eu/qits-dns-service/internal/names"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/resolve"
 	"qits.wohlben.eu/qits-dns-service/internal/responder"
@@ -98,8 +100,17 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 
 	eng := &engine.Engine{Config: cfg, VIPs: &resolve.VIPs{Log: log}, Log: log}
-	proj := &projection.Projection{DB: pool, Log: log, Changed: eng.Poke}
+	proj := &projection.Projection{DB: pool, Log: log}
 	eng.Projection = proj
+	// The name sources (qits-4994) are read and compared beside today's names.
+	// Nothing they say is served yet.
+	comparer := &compare.Comparer{Engine: eng, Projection: proj, Log: log,
+		VIPs: &resolve.Addresses{}, Hosts: &resolve.Addresses{Network: "ip", MinAge: 30 * time.Second}}
+	reader := &names.Reader{Projection: proj, Domain: cfg.Domain, Environment: cfg.Environment, Changed: comparer.Poke, Log: log}
+	proj.Changed = func() {
+		eng.Poke()
+		reader.Poke()
+	}
 
 	esCfg, err := db.ConfigFromPrefix("QITS_RESOURCE_EVENTSTREAM")
 	if err != nil {
@@ -163,6 +174,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 
 	go eng.Run(ctx)
 	go reconciler.Run(ctx)
+	go reader.Run(ctx)
+	go comparer.Run(ctx)
 
 	var probes health.Registry
 	sockets := func(context.Context) error {
@@ -189,7 +202,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 
 	validator := auth.NewValidator()
 	deps := &api.Deps{
-		Engine: eng, Reconciler: reconciler,
+		Engine: eng, Reconciler: reconciler, Comparer: comparer,
 		Middleware: validator.Middleware,
 		ZoneMode:   cfg.ZoneMode, Log: log,
 	}

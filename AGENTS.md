@@ -18,6 +18,8 @@ No test skips. The Postgres tests start an embedded Postgres; a test package tha
   never unlabelled records.
 - **The record model is this service's own.** It was ported from qits-edge, which is retired
   (qits-3261).
+- **A name source is not trusted.** Everything it says goes through `names.Parse` and
+  `records.ZoneName`; reading it never holds up an answer or a zone pass.
 - **The VIP must not move.** `.config/qits/deployments.yml` declares no volumes, publishes,
   aliases or networks (`deployments_test.go`).
 - **Events through local DTOs** (`internal/projection`); never a vocabulary module.

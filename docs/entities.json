@@ -13,11 +13,41 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsGivenName",
+      "table": "dns_given_name",
+      "marking": "technical",
+      "reason": "Every name a name source ever gave: only these may be removed because no source gives them any more",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsProject",
       "table": "dns_project",
       "marking": "projection",
       "reason": null,
       "projectionOf": "qits-projects:Project",
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsProjectSource",
+      "table": "dns_project_sources",
+      "marking": "projection",
+      "reason": null,
+      "projectionOf": "qits-projects:Project",
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsSourceList",
+      "table": "dns_source_list",
+      "marking": "technical",
+      "reason": "The last valid list of each name source a project's wrapper states, so that a source that is away keeps its names, and how the last read went",
+      "projectionOf": null,
       "knownGap": null,
       "dtos": [],
       "operations": []

@@ -24,7 +24,8 @@ qits-2292 migration. The edges are retired (qits-3261): no name answers an edge 
 
 - Every other TTL in the views is 30 s. The zone's TTL is 60 s, Hetzner's floor.
 - Until the projection has read to the head of the log once, every name in the zone is SERVFAIL.
-- A record type other than A is NOERROR with no answer.
+- A record type other than A is NOERROR with no answer. AAAA answers the IPv6 addresses that a name
+  source stated, once the sources are served.
 - A private host whose service VIP is not known yet is SERVFAIL in the views and is neither
   written nor deleted in the zone.
 - `DeploymentActive.publicName: true` makes a private deployment's host public (a CNAME to node).
@@ -86,8 +87,9 @@ views on UDP and TCP with the gate on.
 
 ## Events
 
-It consumes, through local DTOs, from the epoch: `DeploymentActive` (`dns.deployment-active`)
-and `ProjectCreated`/`ProjectChanged`/`ProjectDeleted` (`dns.project-lifecycle`). The upserts are "newest wins", so a replay or
+It consumes, through local DTOs, from the epoch: `DeploymentActive` (`dns.deployment-active`),
+`ProjectCreated`/`ProjectChanged`/`ProjectDeleted` (`dns.project-lifecycle`) and the `names` of
+`ProjectCreated`/`ProjectChanged` (`dns.project-name-sources`). The upserts are "newest wins", so a replay or
 a frame out of order changes nothing. It publishes no events.
 
 ## Zone writes
@@ -109,6 +111,37 @@ different plans flap the record; turn one off.
 
 `GET /dns/api/shadow` and one log line per change say what the last zone pass wrote (write mode)
 or would write (shadow mode). The comparison with the edges' answers is gone with the edges.
+
+## Name sources (qits-4994)
+
+A project's wrapper lists the services that know the names under its domain
+(`.config/qits/project.yml`, `names`). The project events carry the list, and every source answers
+the format in `docs/name-sources.md` of qits-deployments-goservice. **For now the lists are only read
+and compared with the names served today. Nothing they say is served or written to the zone.**
+
+- **Reading** (`internal/names`): every 3 minutes, on every handled deployment or project event, and
+  sooner after a failure. One source has 10 s, 1 MiB and 300 names; its redirects are not followed.
+- **Where**: `http://<env>-<application>:8080<path>?project=<slug>`, the source's wire alias, with no
+  credential. `application` is the exact name the application is deployed under. Docker's embedded
+  resolver answers the alias on qits-private, where both services are, so the read needs neither the
+  zone, nor an answer of qits-dns, nor a certificate, nor idp. It is plain HTTP: no certificate holds
+  the alias, and on a cold boot the deployer has none.
+- **Only a 200 with a whole, valid list changes the names.** On anything else the last list stays, in
+  the database (`dns_source_list`), so across restarts too. A project event without `names`, or with
+  null, keeps the known sources; `[]` states none.
+- **Refused**: a full name, a wildcard, a label with an underscore (`_acme-challenge`), an address no
+  other host can reach, and `node.<domain>`. The source listed first wins a clash.
+- **A CNAME** answers the addresses at its end in both views. Its target outside the zone is looked
+  up with the container's resolver. A loop, more than 8 steps or a target without an address is
+  SERVFAIL in the views, and the zone's record stays as it is.
+- `dns_given_name` holds every name a source ever gave. The zone does not say who wrote a record
+  (the bootstrap uses this service's label), so this table is what tells them apart.
+
+`GET /dns/api/shadow` has the comparison in `names`, and each new finding is one log line. `ready` is
+true when nothing would change and every source gave a valid list on its last read. `differences`
+lists each name with today's and the sources' exposure, target and answers: `missing` (no source gives
+it), `new` or `changed`. `since` tells a lasting one from a deployment in progress. `projects` says how
+the reads went; `refused` and `clashes` which names are not used. Each task compares for itself.
 
 ## Configuration
 
@@ -149,6 +182,8 @@ The idp client, the database and the eventstream database come from the deployer
 
 Declared in `.config/qits/release.yml` and checked by `internal/contracts`: the golden masters of
 the API (`golden-masters/`), the OpenAPI document, the entity docs (`docs/entities.json`,
-`docs/database/`), and this service's own pacts with qits-idp-service and qits-events-service
-(`pacts/`). The Hetzner call is excluded from the call guard: it is a third-party API. No
+`docs/database/`), and this service's own pacts with qits-idp-service, qits-events-service,
+qits-certificates-service and qits-deployments-goservice (`pacts/`). The last is written against a copy
+of the deployer's recorded answers in `internal/contracts/testdata`, until a released
+qits-deployments-goservice-golden-masters holds them. The Hetzner call is excluded from the call guard: it is a third-party API. No
 `provider:` yet: no consumer publishes a pact for this service until the CLI commands (qits-3256 C1).

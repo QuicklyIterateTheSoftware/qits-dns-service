@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"qits.wohlben.eu/qits-dns-service/internal/compare"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/responder"
 	"qits.wohlben.eu/qits-dns-service/internal/zone"
@@ -32,6 +33,8 @@ type Deps struct {
 	Engine *engine.Engine
 	// Reconciler gives the zone report.
 	Reconciler *zone.Reconciler
+	// Comparer gives the comparison with the name sources.
+	Comparer *compare.Comparer
 	// Middleware checks the bearer and the roles: auth.Validator.Middleware.
 	Middleware func(roles ...string) func(http.Handler) http.Handler
 	// ZoneMode is shadow or write.
@@ -88,8 +91,8 @@ func (d *Deps) records(w http.ResponseWriter, r *http.Request) {
 		r := Record{Name: n.Name, FQDN: n.FQDN, Exposure: n.Exposure, Environment: nullable(n.Environment),
 			Application: nullable(n.Application), Target: n.Target, Source: n.Source,
 			Answers: Answers{
-				Tunnel:  describe(cur.Ask(responder.Tunnel, n.FQDN, dns.TypeA)),
-				Overlay: describe(cur.Ask(responder.Overlay, n.FQDN, dns.TypeA)),
+				Tunnel:  cur.Ask(responder.Tunnel, n.FQDN, dns.TypeA).String(),
+				Overlay: cur.Ask(responder.Overlay, n.FQDN, dns.TypeA).String(),
 			}}
 		if z, ok := inZone[n.Name]; ok {
 			s := strings.Join(z, "; ")
@@ -100,29 +103,15 @@ func (d *Deps) records(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusOK, out)
 }
 
-func describe(a responder.Answer) string {
-	if a.Forward {
-		return "forwarded"
-	}
-	if a.Rcode != dns.RcodeSuccess {
-		return dns.RcodeToString[a.Rcode]
-	}
-	if len(a.A) == 0 {
-		return "NOERROR"
-	}
-	var s []string
-	for _, ip := range a.A {
-		s = append(s, ip.String())
-	}
-	return "A " + strings.Join(s, ",")
-}
-
 // Shadow is GET /dns/api/shadow.
 type Shadow struct {
 	ZoneMode string   `json:"zoneMode"`
 	Zone     ZoneDiff `json:"zone"`
 	// At is when the last zone pass ran; null before the first.
 	At *time.Time `json:"at"`
+	// Names is what would change if the names came from the name sources;
+	// null before the first comparison.
+	Names *compare.Report `json:"names"`
 }
 
 // ZoneDiff is what the last zone pass wrote (write mode) or would write
@@ -136,7 +125,8 @@ type ZoneDiff struct {
 func (d *Deps) shadow(w http.ResponseWriter, _ *http.Request) {
 	rep := d.Reconciler.Last()
 	s := Shadow{ZoneMode: d.ZoneMode,
-		Zone: ZoneDiff{Create: orEmpty(rep.Create), Set: orEmpty(rep.Set), Delete: orEmpty(rep.Delete)}}
+		Zone:  ZoneDiff{Create: orEmpty(rep.Create), Set: orEmpty(rep.Set), Delete: orEmpty(rep.Delete)},
+		Names: d.Comparer.Last()}
 	if !rep.At.IsZero() {
 		s.At = &rep.At
 	}

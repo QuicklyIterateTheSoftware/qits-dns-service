@@ -15,8 +15,7 @@ artifacts:
 # - provider: NOT declared yet. No consumer publishes a pact for this service, so a required
 #   verification has nothing to verify; C1 (the CLI commands) adds `provider:` with its pacts.
 # - entities, database: the entity docs, written by TestEntityExposure and TestEntityDiagram.
-# - pacts: this service's own calls, all made by the platform libraries: TestOwnPacts and the call
-#   guard TestEveryCallHasAPact.
+# - pacts: this service's own calls: TestOwnPacts and the call guard TestEveryCallHasAPact.
 contracts:
   application: qits-dns
   golden-masters: { from: golden-masters/, packages: [maven, npm] }
@@ -27,3 +26,5 @@ contracts:
     qits-events-service: { packages: [maven] }
     # The public certificate held in memory (qits-3258).
     qits-certificates-service: { packages: [maven] }
+    # The deployer as a name source (qits-4994).
+    qits-deployments-goservice: { packages: [maven] }

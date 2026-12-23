@@ -1,5 +1,5 @@
 // Package projection keeps the record model's inputs in the service's own
-// database (qits-3256 D5): two durable listeners replay the log from its
+// database (qits-3256 D5): three durable listeners replay the log from its
 // epoch and write idempotent "newest wins" upserts, so an event offered again
 // after a crash changes nothing, and Load reads the whole state back.
 //
@@ -28,6 +28,9 @@ import (
 const (
 	DeploymentsConsumer = "dns.deployment-active"
 	ProjectsConsumer    = "dns.project-lifecycle"
+	// SourcesConsumer reads the project events again, from the epoch, for
+	// their names (qits-4994): the version before it settled them without.
+	SourcesConsumer = "dns.project-name-sources"
 )
 
 // The event names.
@@ -56,7 +59,7 @@ func (p *Projection) changed(n int64) {
 	}
 }
 
-// Listeners are the two durable listeners, each replaying from the epoch:
+// Listeners are the three durable listeners, each replaying from the epoch:
 // the projection has no other seed.
 func (p *Projection) Listeners() []eventstream.Listener {
 	return []eventstream.Listener{
@@ -64,6 +67,8 @@ func (p *Projection) Listeners() []eventstream.Listener {
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error { return p.Deployment(ctx, f) }},
 		{ConsumerID: ProjectsConsumer, Names: []string{ProjectCreated, ProjectChanged, ProjectDeleted}, ReplayFromEpoch: true,
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error { return p.Project(ctx, f) }},
+		{ConsumerID: SourcesConsumer, Names: []string{ProjectCreated, ProjectChanged}, ReplayFromEpoch: true,
+			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error { return p.ProjectSources(ctx, f) }},
 	}
 }
 

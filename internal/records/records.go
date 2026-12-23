@@ -27,12 +27,18 @@ const (
 	// TargetService answers the service's own VIP in both views: every
 	// private name.
 	TargetService = "service"
+	// TargetAddresses answers the addresses a name source stated.
+	TargetAddresses = "addresses"
+	// TargetCNAME answers whatever another name answers.
+	TargetCNAME = "cname"
 )
 
 // Where a name's row comes from.
 const (
 	SourcePlatform   = "platform"
 	SourceDeployment = "deployment"
+	// SourceNames is a name source that the project's wrapper lists.
+	SourceNames = "source"
 )
 
 // The kinds of name.
@@ -133,8 +139,13 @@ type Name struct {
 	// Alias is <env>-<application>, the service's wire alias; "" for a name
 	// no application stands behind.
 	Alias string
-	// Target is node for every public name, service for every private one.
+	// Target is node for every composed public name and service for every
+	// private one; a name from a source can have any target.
 	Target string
+	// Addresses are the literals of a TargetAddresses.
+	Addresses []string
+	// CNAME is the full name of a TargetCNAME, without the trailing dot.
+	CNAME  string
 	Source string
 }
 
@@ -189,7 +200,6 @@ func Seed(s State, outside func(string)) *Model {
 }
 
 func build(s State, doors bool, deployments []Deployment, outside func(string)) *Model {
-	m := &Model{Domain: s.Domain, byFQDN: map[string]int{}}
 	names := map[string]Name{}
 	reported := map[string]bool{}
 	add := func(n Name) {
@@ -246,20 +256,27 @@ func build(s State, doors bool, deployments []Deployment, outside func(string)) 
 			}
 		}
 	}
+	m := index(s.Domain, names)
+	m.Projects = projects
+	if doors {
+		m.Doors = projects
+	}
+	return m
+}
+
+// index is the model of names, sorted and with each one's absolute name.
+func index(domain string, names map[string]Name) *Model {
+	m := &Model{Domain: domain, byFQDN: map[string]int{}}
 	for _, n := range names {
-		n.FQDN = s.Domain
+		n.FQDN = domain
 		if n.Name != Apex {
-			n.FQDN = n.Name + "." + s.Domain
+			n.FQDN = n.Name + "." + domain
 		}
 		m.Names = append(m.Names, n)
 	}
 	slices.SortFunc(m.Names, func(a, b Name) int { return cmp.Compare(a.Name, b.Name) })
 	for i, n := range m.Names {
 		m.byFQDN[n.FQDN] = i
-	}
-	m.Projects = projects
-	if doors {
-		m.Doors = projects
 	}
 	return m
 }

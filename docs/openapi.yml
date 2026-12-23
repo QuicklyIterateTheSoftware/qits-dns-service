@@ -74,9 +74,128 @@ components:
           enum: [public, private]
         ttl:
           type: integer
+    Finding:
+      type: object
+      description: A name of a source that is not used
+      required: [project, application, name, reason]
+      properties:
+        project:
+          type: string
+        application:
+          type: string
+          description: The source
+        name:
+          type: string
+          description: As the source gives it, relative to the project
+        reason:
+          type: string
+    NameSourceProject:
+      type: object
+      required: [project, known, sources]
+      properties:
+        project:
+          type: string
+        known:
+          type: boolean
+          description: Whether an event said which name sources the project's wrapper lists
+        sources:
+          type: array
+          description: In the wrapper's order
+          items:
+            type: object
+            required: [application, path, names, readAt, triedAt, error]
+            properties:
+              application:
+                type: string
+              path:
+                type: string
+              names:
+                type: [integer, "null"]
+                description: How many names its last valid list has; null before the first
+              readAt:
+                type: [string, "null"]
+                format: date-time
+                description: When that list was read
+              triedAt:
+                type: [string, "null"]
+                format: date-time
+                description: When the source was last asked
+              error:
+                type: [string, "null"]
+                description: Why the last attempt gave no valid list; the list before it stays
+    ComparedName:
+      type: [object, "null"]
+      required: [exposure, target, service, zone, tunnel, overlay]
+      properties:
+        exposure:
+          type: string
+          enum: [public, private]
+        target:
+          type: string
+          description: node, service, addresses, or "cname <name>"
+        service:
+          type: [string, "null"]
+          description: The service's name on the private network, for the target service
+        zone:
+          type: [string, "null"]
+        tunnel:
+          type: string
+        overlay:
+          type: string
+    NameComparison:
+      type: [object, "null"]
+      description: >-
+        What would change if the names came from the name sources (qits-4994). Nothing of it is
+        served. null before the first comparison
+      required: [at, ready, compared, projects, refused, clashes, differences]
+      properties:
+        at:
+          type: string
+          format: date-time
+        ready:
+          type: boolean
+          description: Nothing would change, and every source of every project gave a valid list on its last read
+        compared:
+          type: integer
+          description: How many names both sides have
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/NameSourceProject"
+        refused:
+          type: array
+          items:
+            $ref: "#/components/schemas/Finding"
+        clashes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Finding"
+        differences:
+          type: array
+          items:
+            type: object
+            required: [name, difference, since, today, then]
+            properties:
+              name:
+                type: string
+                description: Relative to the zone
+              difference:
+                type: string
+                enum: [missing, new, changed]
+                description: >-
+                  missing, served today and given by no source; new, given and not served today;
+                  changed, not the same exposure, target or answer
+              since:
+                type: string
+                format: date-time
+                description: When the answering task first saw it so; a deployment in progress makes one that passes
+              today:
+                $ref: "#/components/schemas/ComparedName"
+              then:
+                $ref: "#/components/schemas/ComparedName"
     Shadow:
       type: object
-      required: [zoneMode, zone, at]
+      required: [zoneMode, zone, at, names]
       properties:
         zoneMode:
           type: string
@@ -102,6 +221,8 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the last zone pass ran
+        names:
+          $ref: "#/components/schemas/NameComparison"
 x-qits-action-groups:
   dns:
     summary: "The platform's DNS records in qits-dns: every name with what it answers in the public zone and in its two views, and the shadow report of what it would change."
@@ -159,7 +280,7 @@ paths:
   /dns/api/shadow:
     get:
       operationId: getShadow
-      summary: The zone diff of the last pass
+      summary: The zone diff of the last pass, and what the name sources would change
       security:
         - bearer: [qits:admin, qits:agent, qits:system]
       responses:

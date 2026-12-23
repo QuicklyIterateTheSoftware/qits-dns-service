@@ -326,7 +326,7 @@ func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, seed 
 	} else if len(plan.CNAMEs) > 0 && len(plan.Node) > 0 {
 		r.Log.Warn("zone records: node record node.<domain> is not in place; no CNAME is written this pass")
 	}
-	for _, w := range plan.Apex {
+	for _, w := range slices.Concat(plan.Others, plan.Apex) {
 		p.put(ctx, w)
 	}
 	if seed {

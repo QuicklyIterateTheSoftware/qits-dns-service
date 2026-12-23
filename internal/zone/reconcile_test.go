@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -857,3 +858,30 @@ func TestAPrivateNameIsWrittenWithItsServiceVIP(t *testing.T) {
 
 // everyVIP knows vip for every alias.
 func everyVIP(string) (string, bool) { return vip, true }
+
+// What a name source can state and a composed name cannot (qits-4994).
+func TestThePlanOfTheTargetsASourceStates(t *testing.T) {
+	name := func(n, exposure string) records.SourceName { return records.SourceName{Name: n, Exposure: exposure} }
+	both, out, gone, loop, public := name("both", "private"), name("out", "public"), name("gone", "public"), name("loop", "private"), name("public", "public")
+	both.Addresses, out.CNAME, gone.CNAME, loop.CNAME, public.CNAME = []string{"10.0.0.1", "fd00::1"}, "www.example.org", "gone.example.org", "loop.acme.wohlben.eu", "node.wohlben.eu"
+	model, _ := records.FromSources("wohlben.eu", "dev", []records.ProjectSources{{Project: "acme", Lists: []records.SourceList{{Names: []records.SourceName{both, out, gone, loop, public}}}}})
+	p := MakePlan(model, Inputs{Node: []string{"192.0.2.1"}, VIP: func(string) (string, bool) { return "", false },
+		Host: func(n string) ([]netip.Addr, bool) {
+			if n == "www.example.org" {
+				return []netip.Addr{netip.MustParseAddr("192.0.2.9")}, true
+			}
+			return nil, false
+		}})
+	var got []string
+	for _, w := range p.Wants() {
+		got = append(got, w.Name+" "+w.Type+" "+strings.Join(w.Values, ",")+" "+w.Exposure)
+	}
+	want := []string{"node A 192.0.2.1 public", "both.acme A 10.0.0.1 private", "both.acme AAAA fd00::1 private",
+		"public.acme CNAME node.wohlben.eu. public", "out.acme CNAME www.example.org. public", "@ A 192.0.2.1 public"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	if !p.Reserved["gone.acme"] || !p.Reserved["loop.acme"] || len(p.Reserved) != 2 {
+		t.Fatalf("a CNAME without an address is neither written nor deleted: %v", p.Reserved)
+	}
+}

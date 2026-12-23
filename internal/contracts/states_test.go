@@ -2,9 +2,12 @@ package contracts_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-dns-service/internal/projection"
+	"qits.wohlben.eu/qits-dns-service/internal/records"
 	"qits.wohlben.eu/qits-dns-service/internal/testkit"
 	"qits.wohlben.eu/qits-eventstream-golib"
 )
@@ -71,10 +74,45 @@ func (s *states) estate() {
 	}
 }
 
+// sources lets the qits project list two name sources beside the estate: the
+// deployer, whose list lacks mirror and has a name of its own, and one that
+// never answered.
+func (s *states) sources() {
+	ctx := context.Background()
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	p := s.env.Projection
+	if err := p.ProjectSources(ctx, eventstream.Frame{ID: "00000000-0000-7000-8000-000000000007", Name: "ProjectChanged", OccurredAt: at,
+		Payload: `{"projectId":"p-qits","slug":"qits","names":[{"application":"qits-deployments-goservice","path":"/deployments/api/names"},{"application":"qits-nodes","path":"/nodes/api/names"}]}`}); err != nil {
+		s.t.Fatal(err)
+	}
+	list := []records.SourceName{
+		{Name: "@", Exposure: "public", CNAME: "node.wohlben.eu"},
+		{Name: "ci", Exposure: "private", Service: "dev-qits-ci"},
+		{Name: "docs", Exposure: "private", Service: "dev-qits-ci"},
+		{Name: "_acme-challenge", Exposure: "public", CNAME: "elsewhere.example.org"},
+	}
+	for _, a := range []projection.Attempt{
+		{Project: "qits", Source: projection.Source{Application: "qits-deployments-goservice", Path: "/deployments/api/names"}, Asked: at, Names: list, Given: []string{"qits", "ci.qits", "docs.qits"}},
+		{Project: "qits", Source: projection.Source{Application: "qits-nodes", Path: "/nodes/api/names"}, Asked: at, Err: errors.New("HTTP 503 unavailable")},
+	} {
+		if err := p.StoreAttempt(ctx, a); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	if err := s.env.Comparer.Pass(ctx); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
 func (s *states) handlers() map[string]func() params {
 	return map[string]func() params{
 		"a platform with public and private names": func() params {
 			s.estate()
+			return params{}
+		},
+		"a platform whose names are compared with the name sources": func() params {
+			s.estate()
+			s.sources()
 			return params{}
 		},
 		"the names of one application": func() params {

@@ -1,0 +1,375 @@
+{
+  "consumer": {
+    "name": "qits-dns-service"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-deployments-goservice",
+            "operationId": "listNames"
+          },
+          "qits-trigger": {
+            "app": "qits-dns-service",
+            "event": "DeploymentActive",
+            "kind": "event"
+          }
+        }
+      },
+      "description": "DeploymentActive: listNames",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project with names",
+          "params": {
+            "project": "contract"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "query": {
+            "project": {
+              "expression": "${project}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "matchingRules": {
+          "query": {
+            "project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/deployments/api/names",
+        "query": {
+          "project": [
+            "contract"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "names": [
+              {
+                "exposure": "private",
+                "name": "@",
+                "target": {
+                  "service": "dev-contract-landing"
+                }
+              },
+              {
+                "exposure": "private",
+                "name": "app",
+                "target": {
+                  "service": "dev-contract-app"
+                }
+              },
+              {
+                "exposure": "public",
+                "name": "public",
+                "target": {
+                  "cname": "node.wohlben.eu"
+                }
+              }
+            ],
+            "project": "contract"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-deployments-goservice",
+            "operationId": "listNames"
+          },
+          "qits-trigger": {
+            "app": "qits-dns-service",
+            "kind": "schedule",
+            "schedule": "names.Reader.Run"
+          }
+        }
+      },
+      "description": "names.Reader.Run: listNames",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project whose names are not all known",
+          "params": {
+            "project": "contract"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "query": {
+            "project": {
+              "expression": "${project}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "matchingRules": {
+          "query": {
+            "project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/deployments/api/names",
+        "query": {
+          "project": [
+            "contract"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "unavailable"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 503
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-deployments-goservice",
+            "operationId": "listNames"
+          },
+          "qits-trigger": {
+            "app": "qits-dns-service",
+            "kind": "schedule",
+            "schedule": "names.Reader.Run"
+          }
+        }
+      },
+      "description": "names.Reader.Run: listNames",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project with no names",
+          "params": {
+            "project": "contract"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "query": {
+            "project": {
+              "expression": "${project}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "matchingRules": {
+          "query": {
+            "project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/deployments/api/names",
+        "query": {
+          "project": [
+            "contract"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "names": [],
+            "project": "contract"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-deployments-goservice",
+            "operationId": "listNames"
+          },
+          "qits-trigger": {
+            "app": "qits-dns-service",
+            "kind": "schedule",
+            "schedule": "names.Reader.Run"
+          }
+        }
+      },
+      "description": "names.Reader.Run: listNames",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "no project of that slug",
+          "params": {
+            "project": "contract"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "query": {
+            "project": {
+              "expression": "${project}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "matchingRules": {
+          "query": {
+            "project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/deployments/api/names",
+        "query": {
+          "project": [
+            "contract"
+          ]
+        }
+      },
+      "response": {
+        "body": {
+          "content": {
+            "code": "unknown-project"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 404
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-deployments-goservice"
+  }
+}

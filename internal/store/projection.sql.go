@@ -55,6 +55,41 @@ func (q *Queries) ListDeployments(ctx context.Context) ([]ListDeploymentsRow, er
 	return items, nil
 }
 
+const listProjectSources = `-- name: ListProjectSources :many
+select p.slug, s.sources
+from dns_project p
+left join dns_project_sources s on s.slug = p.slug and s.project_id = p.project_id
+where p.present
+order by p.slug
+`
+
+type ListProjectSourcesRow struct {
+	Slug    string
+	Sources []byte
+}
+
+// Every present project; sources is null while none are known for it. A project that was deleted
+// and made again under its slug has another id, and nothing of the old one counts.
+func (q *Queries) ListProjectSources(ctx context.Context) ([]ListProjectSourcesRow, error) {
+	rows, err := q.db.Query(ctx, listProjectSources)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectSourcesRow
+	for rows.Next() {
+		var i ListProjectSourcesRow
+		if err := rows.Scan(&i.Slug, &i.Sources); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjects = `-- name: ListProjects :many
 select slug, supports_environments
 from dns_project
@@ -87,6 +122,40 @@ func (q *Queries) ListProjects(ctx context.Context) ([]ListProjectsRow, error) {
 	return items, nil
 }
 
+const listSourceLists = `-- name: ListSourceLists :many
+select project, application, path, names, asked_at, tried_at, error
+from dns_source_list
+order by project, application, path
+`
+
+func (q *Queries) ListSourceLists(ctx context.Context) ([]DnsSourceList, error) {
+	rows, err := q.db.Query(ctx, listSourceLists)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DnsSourceList
+	for rows.Next() {
+		var i DnsSourceList
+		if err := rows.Scan(
+			&i.Project,
+			&i.Application,
+			&i.Path,
+			&i.Names,
+			&i.AskedAt,
+			&i.TriedAt,
+			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markReachedHead = `-- name: MarkReachedHead :exec
 update dns_state set reached_head_at = $1 where id = 1
 `
@@ -105,6 +174,75 @@ func (q *Queries) ReachedHeadAt(ctx context.Context) (pgtype.Timestamptz, error)
 	var reached_head_at pgtype.Timestamptz
 	err := row.Scan(&reached_head_at)
 	return reached_head_at, err
+}
+
+const storeSourceFailure = `-- name: StoreSourceFailure :exec
+insert into dns_source_list (project, application, path, tried_at, error)
+values ($1, $2, $3, $4, $5)
+on conflict (project, application, path) do update
+    set tried_at = excluded.tried_at,
+        error    = excluded.error
+    where excluded.tried_at > dns_source_list.tried_at
+`
+
+type StoreSourceFailureParams struct {
+	Project     string
+	Application string
+	Path        string
+	TriedAt     pgtype.Timestamptz
+	Error       string
+}
+
+// A failed attempt: the list stays.
+func (q *Queries) StoreSourceFailure(ctx context.Context, arg StoreSourceFailureParams) error {
+	_, err := q.db.Exec(ctx, storeSourceFailure,
+		arg.Project,
+		arg.Application,
+		arg.Path,
+		arg.TriedAt,
+		arg.Error,
+	)
+	return err
+}
+
+const storeSourceList = `-- name: StoreSourceList :exec
+with stored as (
+    insert into dns_source_list (project, application, path, names, asked_at, tried_at, error)
+    values ($2, $3, $5, $6, $4, $4, '')
+    on conflict (project, application, path) do update
+        set names    = excluded.names,
+            asked_at = excluded.asked_at,
+            tried_at = excluded.tried_at,
+            error    = ''
+        where dns_source_list.asked_at is null or excluded.asked_at > dns_source_list.asked_at
+    returning project
+)
+insert into dns_given_name (name, project, application, first_given_at)
+select unnest($1::text[]), $2, $3, $4
+from stored
+on conflict (name) do nothing
+`
+
+type StoreSourceListParams struct {
+	Given       []string
+	Project     string
+	Application string
+	AskedAt     pgtype.Timestamptz
+	Path        string
+	Names       []byte
+}
+
+// The list and the names it gives, in one statement: a name counts as given only with its list.
+func (q *Queries) StoreSourceList(ctx context.Context, arg StoreSourceListParams) error {
+	_, err := q.db.Exec(ctx, storeSourceList,
+		arg.Given,
+		arg.Project,
+		arg.Application,
+		arg.AskedAt,
+		arg.Path,
+		arg.Names,
+	)
+	return err
 }
 
 const upsertDeployment = `-- name: UpsertDeployment :execrows
@@ -178,6 +316,39 @@ func (q *Queries) UpsertProject(ctx context.Context, arg UpsertProjectParams) (i
 		arg.ProjectID,
 		arg.Present,
 		arg.SupportsEnvironments,
+		arg.EventID,
+		arg.OccurredAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const upsertProjectSources = `-- name: UpsertProjectSources :execrows
+insert into dns_project_sources (slug, project_id, sources, event_id, occurred_at)
+values ($1, $2, $3, $4, $5)
+on conflict (slug) do update
+    set project_id  = excluded.project_id,
+        sources     = excluded.sources,
+        event_id    = excluded.event_id,
+        occurred_at = excluded.occurred_at
+    where (excluded.occurred_at, excluded.event_id) > (dns_project_sources.occurred_at, dns_project_sources.event_id)
+`
+
+type UpsertProjectSourcesParams struct {
+	Slug       string
+	ProjectID  string
+	Sources    []byte
+	EventID    string
+	OccurredAt pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertProjectSources(ctx context.Context, arg UpsertProjectSourcesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertProjectSources,
+		arg.Slug,
+		arg.ProjectID,
+		arg.Sources,
 		arg.EventID,
 		arg.OccurredAt,
 	)

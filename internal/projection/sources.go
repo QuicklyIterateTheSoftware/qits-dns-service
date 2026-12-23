@@ -59,10 +59,22 @@ func (p *Projection) ProjectSources(ctx context.Context, f eventstream.Frame) er
 	}
 	n, err := p.q().UpsertProjectSources(ctx, store.UpsertProjectSourcesParams{
 		Slug: slug, ProjectID: strings.TrimSpace(e.ProjectID), Sources: raw, EventID: f.ID,
-		OccurredAt: pgtype.Timestamptz{Time: f.OccurredAt, Valid: true},
+		OccurredAt: pgtype.Timestamptz{Time: f.OccurredAt, Valid: true}, Platform: records.PlatformProject,
 	})
 	if err != nil {
 		return err
+	}
+	if n == 0 && slug == records.PlatformProject && len(*e.Names) == 0 {
+		// The wrapper's project.yml may only have been unreadable for a moment:
+		// a missing file is the default configuration, which has no source.
+		n, err = p.q().IgnoreNoSource(ctx, store.IgnoreNoSourceParams{Project: slug, EventID: f.ID,
+			OccurredAt: pgtype.Timestamptz{Time: f.OccurredAt, Valid: true}})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			p.Log.Warn("an event states no name source for the platform's own project; it is not followed, and the last sources and names stay", "event", f.ID, "name", f.Name, "project", slug)
+		}
 	}
 	p.changed(n)
 	return nil
@@ -74,6 +86,16 @@ type ProjectNames struct {
 	// Known is false while no event said which sources the project has.
 	Known   bool
 	Sources []SourceState
+	// Ignored are what events said of the platform's own project and was not
+	// followed, until a newer event says otherwise.
+	Ignored []Ignored
+}
+
+// Ignored is a statement of an event that was not followed.
+type Ignored struct {
+	// Statement is no-source or deleted.
+	Statement string    `json:"statement"`
+	At        time.Time `json:"at"`
 }
 
 // SourceState is one source and what is stored of it.
@@ -96,11 +118,15 @@ type SourceState struct {
 // not known, the sources that it had before follow: a wrapper that replaces
 // one source with another takes no name away until the other has answered.
 func (p *Projection) Sources(ctx context.Context) ([]ProjectNames, error) {
-	rows, err := p.q().ListProjectSources(ctx)
+	rows, err := p.q().ListProjectSources(ctx, records.PlatformProject)
 	if err != nil {
 		return nil, err
 	}
 	lists, err := p.q().ListSourceLists(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ignored, err := p.q().ListIgnoredStatements(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +152,12 @@ func (p *Projection) Sources(ctx context.Context) ([]ProjectNames, error) {
 				return nil, err
 			}
 		}
-		settled := pn.Known
+		for _, i := range ignored {
+			if i.Project == r.Slug {
+				pn.Ignored = append(pn.Ignored, Ignored{Statement: i.Statement, At: i.OccurredAt.Time.UTC()})
+			}
+		}
+		settled := pn.Known && (len(sources) > 0 || r.Slug != records.PlatformProject)
 		for _, s := range sources {
 			state := SourceState{Source: s}
 			if l, ok := stored[key{r.Slug, s.Application, s.Path}]; ok {
@@ -171,7 +202,7 @@ func Lists(projects []ProjectNames) []records.ProjectSources {
 // one it states has given a list. A source that is stated again later starts
 // anew.
 func (p *Projection) Forget(ctx context.Context) error {
-	n, err := p.q().DeleteUnusedSourceLists(ctx)
+	n, err := p.q().DeleteUnusedSourceLists(ctx, records.PlatformProject)
 	if err == nil {
 		p.changed(n)
 	}

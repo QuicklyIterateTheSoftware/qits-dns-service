@@ -94,13 +94,29 @@ components:
           type: string
     NameSourceProject:
       type: object
-      required: [project, known, sources]
+      required: [project, known, sources, ignored]
       properties:
         project:
           type: string
         known:
           type: boolean
           description: Whether an event said which name sources the project's wrapper lists
+        ignored:
+          type: array
+          description: >-
+            What events said of the platform's own project and qits-dns did not follow, because it
+            would take every name of the platform away; until a newer event says otherwise
+          items:
+            type: object
+            required: [statement, at]
+            properties:
+              statement:
+                type: string
+                enum: [no-source, deleted]
+              at:
+                type: string
+                format: date-time
+                description: When the event said so
         sources:
           type: array
           description: In the wrapper's order

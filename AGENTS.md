@@ -20,6 +20,8 @@ No test skips. The Postgres tests start an embedded Postgres; a test package tha
   from a name source (qits-4994). Never compose one from a deployment or a code list.
 - **Delete only what a source gave.** Only a name in `dns_given_name` may lose its record; the bootstrap
   writes records with this service's label before any source gives them.
+- **The project `qits` never loses all its names to one statement** (`records.PlatformProject`; README,
+  "Name sources").
 - **Reading a source needs nothing of qits-dns.** It goes to the wire alias, which docker answers. Never
   through a name of the zone, a certificate or a token.
 - **A name source is not trusted.** Everything it says goes through `names.Parse` and

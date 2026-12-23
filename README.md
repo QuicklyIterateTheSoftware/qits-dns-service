@@ -132,6 +132,11 @@ served and written, and nothing else is, beside the node and the apex.
 - **A name goes** when its source gives a valid list without it, when the wrapper no longer lists the
   source, or when the project is deleted. A wrapper that replaces one source with another takes nothing
   away until every source it lists has given a list: until then the former list stays (`listed: false`).
+- **The platform's own project, `qits`, is different**: its names lead to the services that are needed to
+  repair a mistake (git host, idp, deployer), so no single statement takes them all away. An event with no
+  source, a `ProjectDeleted` and a list without a usable name are not followed: the last sources and lists
+  stay, with a WARN, and the report shows them (`ignored` of the project, `error` of the source). A
+  shorter list still removes names.
 - **Refused**: a full name, a wildcard, a label with an underscore (`_acme-challenge`), an address no
   other host can reach, and `node.<domain>`. The source listed first wins a clash.
 - **A CNAME** answers the addresses at its end in both views. Its target outside the zone is looked

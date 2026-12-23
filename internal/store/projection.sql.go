@@ -13,12 +13,13 @@ import (
 
 const deleteUnusedSourceLists = `-- name: DeleteUnusedSourceLists :execrows
 delete from dns_source_list l
-where not exists (select 1 from dns_project p where p.slug = l.project and p.present)
+where not exists (select 1 from dns_project p where p.slug = l.project and (p.present or p.slug = $1::text))
    or exists (
        select 1
        from dns_project p
-       join dns_project_sources s on s.slug = p.slug and s.project_id = p.project_id
+       join dns_project_sources s on s.slug = p.slug and (s.project_id = p.project_id or p.slug = $1::text)
        where p.slug = l.project
+         and not (p.slug = $1::text and s.sources = '[]')
          and not s.sources @> jsonb_build_array(jsonb_build_object('application', l.application, 'path', l.path))
          and not exists (
              select 1
@@ -34,8 +35,59 @@ where not exists (select 1 from dns_project p where p.slug = l.project and p.pre
 
 // The lists of a project that is gone, and of a source no longer stated once every stated one has a
 // list.
-func (q *Queries) DeleteUnusedSourceLists(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteUnusedSourceLists)
+func (q *Queries) DeleteUnusedSourceLists(ctx context.Context, platform string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnusedSourceLists, platform)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const ignoreDeletion = `-- name: IgnoreDeletion :execrows
+insert into dns_ignored_statement (project, statement, event_id, occurred_at)
+values ($1, 'deleted', $2, $3)
+on conflict (project, statement) do update
+    set event_id    = excluded.event_id,
+        occurred_at = excluded.occurred_at
+    where (excluded.occurred_at, excluded.event_id) > (dns_ignored_statement.occurred_at, dns_ignored_statement.event_id)
+`
+
+type IgnoreDeletionParams struct {
+	Project    string
+	EventID    string
+	OccurredAt pgtype.Timestamptz
+}
+
+func (q *Queries) IgnoreDeletion(ctx context.Context, arg IgnoreDeletionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, ignoreDeletion, arg.Project, arg.EventID, arg.OccurredAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const ignoreNoSource = `-- name: IgnoreNoSource :execrows
+insert into dns_ignored_statement (project, statement, event_id, occurred_at)
+select s.slug, 'no-source', $1, $2
+from dns_project_sources s
+where s.slug = $3
+  and s.sources <> '[]'
+  and ($2::timestamptz, $1::text) > (s.occurred_at, s.event_id)
+on conflict (project, statement) do update
+    set event_id    = excluded.event_id,
+        occurred_at = excluded.occurred_at
+    where (excluded.occurred_at, excluded.event_id) > (dns_ignored_statement.occurred_at, dns_ignored_statement.event_id)
+`
+
+type IgnoreNoSourceParams struct {
+	EventID    string
+	OccurredAt pgtype.Timestamptz
+	Project    string
+}
+
+// Notes a newer statement of no source that UpsertProjectSources did not take.
+func (q *Queries) IgnoreNoSource(ctx context.Context, arg IgnoreNoSourceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, ignoreNoSource, arg.EventID, arg.OccurredAt, arg.Project)
 	if err != nil {
 		return 0, err
 	}
@@ -66,11 +118,47 @@ func (q *Queries) ListGivenNames(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const listIgnoredStatements = `-- name: ListIgnoredStatements :many
+select i.project, i.statement, i.occurred_at
+from dns_ignored_statement i
+left join dns_project_sources s on i.statement = 'no-source' and s.slug = i.project
+left join dns_project p on i.statement = 'deleted' and p.slug = i.project
+where (i.occurred_at, i.event_id) > (coalesce(s.occurred_at, p.occurred_at, '-infinity'), coalesce(s.event_id, p.event_id, ''))
+order by i.project, i.statement
+`
+
+type ListIgnoredStatementsRow struct {
+	Project    string
+	Statement  string
+	OccurredAt pgtype.Timestamptz
+}
+
+// The ones that no newer event has put right.
+func (q *Queries) ListIgnoredStatements(ctx context.Context) ([]ListIgnoredStatementsRow, error) {
+	rows, err := q.db.Query(ctx, listIgnoredStatements)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListIgnoredStatementsRow
+	for rows.Next() {
+		var i ListIgnoredStatementsRow
+		if err := rows.Scan(&i.Project, &i.Statement, &i.OccurredAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectSources = `-- name: ListProjectSources :many
 select p.slug, s.sources
 from dns_project p
-left join dns_project_sources s on s.slug = p.slug and s.project_id = p.project_id
-where p.present
+left join dns_project_sources s on s.slug = p.slug and (s.project_id = p.project_id or p.slug = $1::text)
+where p.present or p.slug = $1::text
 order by p.slug
 `
 
@@ -80,9 +168,10 @@ type ListProjectSourcesRow struct {
 }
 
 // Every present project; sources is null while none are known for it. A project that was deleted
-// and made again under its slug has another id, and nothing of the old one counts.
-func (q *Queries) ListProjectSources(ctx context.Context) ([]ListProjectSourcesRow, error) {
-	rows, err := q.db.Query(ctx, listProjectSources)
+// and made again under its slug has another id, and nothing of the old one counts. The platform's
+// own project is always present, whatever its id.
+func (q *Queries) ListProjectSources(ctx context.Context, platform string) ([]ListProjectSourcesRow, error) {
+	rows, err := q.db.Query(ctx, listProjectSources, platform)
 	if err != nil {
 		return nil, err
 	}
@@ -313,6 +402,7 @@ on conflict (slug) do update
         event_id    = excluded.event_id,
         occurred_at = excluded.occurred_at
     where (excluded.occurred_at, excluded.event_id) > (dns_project_sources.occurred_at, dns_project_sources.event_id)
+      and not (excluded.slug = $6::text and excluded.sources = '[]' and dns_project_sources.sources <> '[]')
 `
 
 type UpsertProjectSourcesParams struct {
@@ -321,6 +411,7 @@ type UpsertProjectSourcesParams struct {
 	Sources    []byte
 	EventID    string
 	OccurredAt pgtype.Timestamptz
+	Platform   string
 }
 
 func (q *Queries) UpsertProjectSources(ctx context.Context, arg UpsertProjectSourcesParams) (int64, error) {
@@ -330,6 +421,7 @@ func (q *Queries) UpsertProjectSources(ctx context.Context, arg UpsertProjectSou
 		arg.Sources,
 		arg.EventID,
 		arg.OccurredAt,
+		arg.Platform,
 	)
 	if err != nil {
 		return 0, err

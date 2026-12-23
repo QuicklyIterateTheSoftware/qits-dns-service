@@ -52,6 +52,11 @@ const NodeLabel = "node"
 // Apex is the zone apex as Hetzner spells it.
 const Apex = "@"
 
+// PlatformProject is the platform's own project. Its names reach everything
+// that could put a wrong statement about it right, the git host, idp and the
+// deployer among them, so no single statement takes all of them away.
+const PlatformProject = "qits"
+
 // Name is one name: a row of GET /dns/api/records.
 type Name struct {
 	// Name is relative to the zone; "@" for the apex.

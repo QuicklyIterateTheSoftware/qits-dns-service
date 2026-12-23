@@ -59,7 +59,8 @@
             "instants": [
               "$.at",
               "$.names.projects[*].sources[*].readAt",
-              "$.names.projects[*].sources[*].triedAt"
+              "$.names.projects[*].sources[*].triedAt",
+              "$.names.projects[*].ignored[*].at"
             ],
             "strings": [],
             "shas": [],

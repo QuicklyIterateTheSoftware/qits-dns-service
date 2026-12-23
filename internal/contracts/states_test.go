@@ -52,7 +52,8 @@ func (s *states) estate() {
 }
 
 // findings is a platform with two name sources: the second is away, and its
-// last list has a name of the first one and one it may not give. The zone
+// last list has a name of the first one and one it may not give. A later
+// event says that the project has no source, which is not followed. The zone
 // holds a record of the bootstrap that no source ever gave.
 func (s *states) findings() {
 	s.project(`[{"application":"qits-deployments-goservice","path":"` + deployerPath + `"},{"application":"qits-nodes","path":"/nodes/api/names"}]`)
@@ -64,6 +65,10 @@ func (s *states) findings() {
 	}, nil, "ci.qits", "box.qits")
 	s.attempt("qits-nodes", "/nodes/api/names", nil, errors.New("HTTP 503 unavailable"))
 	s.env.VIPs["dev-qits-ci"] = "10.231.0.3"
+	if err := s.env.Projection.ProjectSources(context.Background(), eventstream.Frame{ID: "00000000-0000-7000-8000-000000000002", Name: "ProjectChanged",
+		OccurredAt: at.Add(time.Minute), Payload: `{"projectId":"p-qits","slug":"qits","names":[]}`}); err != nil {
+		s.t.Fatal(err)
+	}
 	s.zone.Put("registry.qits", "CNAME", "public", "node.wohlben.eu.")
 	s.serve(context.Background())
 }

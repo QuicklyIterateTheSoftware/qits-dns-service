@@ -33,10 +33,12 @@ type platform struct {
 	answers map[string]string
 	asked   []string
 	events  int
+	// project is whose sources lists states: qits, the platform's own.
+	project string
 }
 
 func start(t *testing.T) *platform {
-	p := &platform{t: t, zone: testkit.NewZone(), answers: map[string]string{}}
+	p := &platform{t: t, zone: testkit.NewZone(), project: "qits", answers: map[string]string{}}
 	p.env = testkit.Start(t, p.zone)
 	p.env.Reconciler.Write = true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +49,7 @@ func start(t *testing.T) *platform {
 			http.Error(w, `{"code":"unavailable"}`, http.StatusServiceUnavailable)
 			return
 		}
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(strings.Replace(body, "PROJECT", r.URL.Query().Get("project"), 1)))
 	}))
 	t.Cleanup(srv.Close)
 	p.reader = &names.Reader{Projection: p.env.Projection, Domain: "wohlben.eu", Environment: "dev", Log: testkit.Logger(),
@@ -69,14 +71,14 @@ func (p *platform) event(name, payload string) {
 	}
 }
 
-// lists is the qits project whose wrapper lists applications.
+// lists is a project whose wrapper lists applications.
 func (p *platform) lists(applications ...string) {
 	p.t.Helper()
 	var sources []string
 	for _, a := range applications {
 		sources = append(sources, fmt.Sprintf(`{"application":%q,"path":"/names"}`, a))
 	}
-	p.event("ProjectChanged", `{"projectId":"p","slug":"qits","names":[`+strings.Join(sources, ",")+`]}`)
+	p.event("ProjectChanged", `{"projectId":"p","slug":"`+p.project+`","names":[`+strings.Join(sources, ",")+`]}`)
 }
 
 // converge reads the sources, serves and writes, as the loops do.
@@ -129,7 +131,7 @@ func service(name, app string) entry {
 }
 
 func list(entries ...entry) string {
-	raw, _ := json.Marshal(map[string]any{"project": "qits", "names": append([]entry{}, entries...)})
+	raw, _ := json.Marshal(map[string]any{"project": "PROJECT", "names": append([]entry{}, entries...)})
 	return string(raw)
 }
 
@@ -227,20 +229,21 @@ func TestTheBootstrapsNamesStayUntilASourceGivesThem(t *testing.T) {
 	p.answers["deployer"] = list(service("events", "events"), service("registry", "registry"))
 	p.converge()
 	p.want("the registry", "events.qits A 10.231.0.3 private\nidp.qits A 10.231.0.2 private\nregistry.qits A 10.231.0.4 private")
-	p.answers["deployer"] = list()
+	p.answers["deployer"] = list(service("events", "events"))
 	p.converge()
-	p.want("gone from the list", "idp.qits A 10.231.0.2 private")
+	p.want("gone from the list", "events.qits A 10.231.0.3 private\nidp.qits A 10.231.0.2 private")
 }
 
 // A wrapper that no longer lists a source takes its names away. One that
 // replaces it with another takes none away until that one has answered.
 func TestAListIsHeldUntilTheSourceThatReplacesItAnswers(t *testing.T) {
 	p := start(t)
+	p.project = "acme"
 	p.env.VIPs["dev-a"], p.env.VIPs["dev-b"] = "10.231.0.1", "10.231.0.2"
 	p.answers["old"] = list(service("a", "a"), service("b", "b"))
 	p.lists("old")
 	p.converge()
-	both := "a.qits A 10.231.0.1 private\nb.qits A 10.231.0.2 private"
+	both := "a.acme A 10.231.0.1 private\nb.acme A 10.231.0.2 private"
 	p.want("the old source", both)
 
 	p.lists("new")
@@ -255,23 +258,123 @@ func TestAListIsHeldUntilTheSourceThatReplacesItAnswers(t *testing.T) {
 	}
 	p.answers["new"] = list(service("a", "a"))
 	p.converge()
-	p.want("the new source answered", "a.qits A 10.231.0.1 private")
+	p.want("the new source answered", "a.acme A 10.231.0.1 private")
 
 	// Listed again while it is away, the old one starts anew.
 	p.answers["old"] = ""
 	p.lists("new", "old")
 	p.converge()
-	p.want("the old list is forgotten", "a.qits A 10.231.0.1 private")
+	p.want("the old list is forgotten", "a.acme A 10.231.0.1 private")
 
 	p.lists()
 	p.converge()
 	p.want("no source", "")
 	p.lists("new")
 	p.converge()
-	p.want("listed again", "a.qits A 10.231.0.1 private")
-	p.event("ProjectDeleted", `{"projectId":"p","slug":"qits"}`)
+	p.want("listed again", "a.acme A 10.231.0.1 private")
+	p.event("ProjectDeleted", `{"projectId":"p","slug":"acme"}`)
 	p.converge()
 	p.want("the project is deleted", "")
+}
+
+// The platform's own project loses names one by one, and never all of them to
+// one statement.
+func TestThePlatformsOwnProjectKeepsItsNames(t *testing.T) {
+	const a, b = "a.qits A 10.231.0.1 private", "b.qits A 10.231.0.2 private"
+	begin := func(t *testing.T) *platform {
+		p := start(t)
+		p.env.VIPs["dev-a"], p.env.VIPs["dev-b"] = "10.231.0.1", "10.231.0.2"
+		p.answers["one"] = list(service("a", "a"), service("b", "b"))
+		p.lists("one")
+		p.converge()
+		p.want("the start", a+"\n"+b)
+		return p
+	}
+	status := func(p *platform) names.ProjectStatus { return p.env.Engine.Sources().Projects[0] }
+	ignored := func(p *platform) string {
+		var out []string
+		for _, i := range status(p).Ignored {
+			out = append(out, i.Statement)
+		}
+		return strings.Join(out, " ")
+	}
+	t.Run("an event without a source", func(t *testing.T) {
+		p := begin(t)
+		p.lists()
+		p.asked = nil
+		p.converge()
+		p.want("no source", a+"\n"+b)
+		if ignored(p) != "no-source" || !slices.Contains(p.asked, "one") || !status(p).Sources[0].Listed {
+			t.Fatalf("%q, asked %v, %+v", ignored(p), p.asked, status(p))
+		}
+		// The source goes on as before: it can still take one name away.
+		p.answers["one"] = list(service("a", "a"))
+		p.converge()
+		p.want("a shorter list", a)
+		// A newer event that states a source is followed, and ends the report.
+		p.answers["two"] = list(service("b", "b"))
+		p.lists("two")
+		p.converge()
+		p.want("replaced", b)
+		if ignored(p) != "" {
+			t.Fatal(ignored(p))
+		}
+	})
+	t.Run("deleted and made again", func(t *testing.T) {
+		p := begin(t)
+		p.event("ProjectDeleted", `{"projectId":"p","slug":"qits"}`)
+		p.converge()
+		p.want("deleted", a+"\n"+b)
+		if ignored(p) != "deleted" {
+			t.Fatal(ignored(p))
+		}
+		p.event("ProjectCreated", `{"projectId":"another","slug":"qits","names":[]}`)
+		p.asked = nil
+		p.converge()
+		p.want("made again without a source", a+"\n"+b)
+		if ignored(p) != "no-source" || !slices.Contains(p.asked, "one") {
+			t.Fatal(ignored(p), p.asked)
+		}
+	})
+	t.Run("an empty list", func(t *testing.T) {
+		p := begin(t)
+		for _, body := range []string{list(), list(service("*", "a"))} {
+			p.answers["one"] = body
+			p.converge()
+			p.want("empty", a+"\n"+b)
+			if s := status(p).Sources[0]; s.Error == nil || *s.Names != 2 {
+				t.Fatalf("%+v", s)
+			}
+		}
+		// Nor does a new source with an empty list replace the old one's.
+		p.answers["two"] = list()
+		p.lists("two")
+		p.converge()
+		p.want("replaced by an empty list", a+"\n"+b)
+		p.answers["two"] = list(service("a", "a"))
+		p.converge()
+		p.want("replaced", a)
+	})
+	t.Run("what the version before stored", func(t *testing.T) {
+		p := begin(t)
+		if _, err := p.env.DB.Exec(t.Context(), "update dns_project_sources set sources = '[]'; update dns_project set present = false"); err != nil {
+			t.Fatal(err)
+		}
+		p.converge()
+		p.want("no source and no project in the database", a+"\n"+b)
+	})
+	t.Run("another project", func(t *testing.T) {
+		p := start(t)
+		p.project = "acme"
+		p.env.VIPs["dev-a"] = "10.231.0.1"
+		p.answers["one"] = list(service("a", "a"))
+		p.lists("one")
+		p.converge()
+		p.want("the start", "a.acme A 10.231.0.1 private")
+		p.answers["one"] = list()
+		p.converge()
+		p.want("an empty list", "")
+	})
 }
 
 // A project without a source for its own domain gets no name of its own, and

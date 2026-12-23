@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"qits.wohlben.eu/qits-dns-service/internal/records"
 	"qits.wohlben.eu/qits-dns-service/internal/store"
 	"qits.wohlben.eu/qits-eventstream-golib"
 )
@@ -154,6 +155,18 @@ func (p *Projection) Project(ctx context.Context, f eventstream.Frame) error {
 	slug := strings.ToLower(strings.TrimSpace(e.Slug))
 	if !label.MatchString(slug) {
 		p.Log.Warn("a project event without a slug that is a DNS label is settled unhandled", "event", f.ID, "name", f.Name, "slug", e.Slug)
+		return nil
+	}
+	if f.Name == ProjectDeleted && slug == records.PlatformProject {
+		n, err := p.q().IgnoreDeletion(ctx, store.IgnoreDeletionParams{Project: slug, EventID: f.ID,
+			OccurredAt: pgtype.Timestamptz{Time: f.OccurredAt, Valid: true}})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			p.Log.Warn("an event says that the platform's own project was deleted; it is not followed, and its sources and names stay", "event", f.ID, "project", slug)
+		}
+		p.changed(n)
 		return nil
 	}
 	n, err := p.q().UpsertProject(ctx, store.UpsertProjectParams{

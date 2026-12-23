@@ -13,6 +13,9 @@ type ProjectStatus struct {
 	// Known is false while no event said which sources the project has.
 	Known   bool           `json:"known"`
 	Sources []SourceStatus `json:"sources"`
+	// Ignored are what events said of the platform's own project and was not
+	// followed.
+	Ignored []projection.Ignored `json:"ignored"`
 }
 
 // SourceStatus is one source, how its last read went and what it may not
@@ -36,7 +39,7 @@ type SourceStatus struct {
 func Status(projects []projection.ProjectNames) []ProjectStatus {
 	out := []ProjectStatus{}
 	for _, p := range projects {
-		ps := ProjectStatus{Project: p.Project, Known: p.Known, Sources: []SourceStatus{}}
+		ps := ProjectStatus{Project: p.Project, Known: p.Known, Sources: []SourceStatus{}, Ignored: append([]projection.Ignored{}, p.Ignored...)}
 		for _, s := range p.Sources {
 			st := SourceStatus{Application: s.Application, Path: s.Path, Listed: !s.Held, ReadAt: instant(s.ReadAt), TriedAt: instant(s.TriedAt)}
 			if s.Names != nil {

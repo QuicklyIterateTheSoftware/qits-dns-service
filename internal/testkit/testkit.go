@@ -284,7 +284,7 @@ func (e *Env) Request(t testing.TB, method, path, bearer, body string) (*http.Re
 func (e *Env) Reset(t testing.TB) {
 	t.Helper()
 	_, err := e.DB.Exec(context.Background(),
-		"truncate dns_deployment, dns_project, dns_project_sources, dns_source_list, dns_given_name; update dns_state set reached_head_at = null")
+		"truncate dns_deployment, dns_project, dns_project_sources, dns_source_list, dns_given_name, dns_ignored_statement; update dns_state set reached_head_at = null")
 	if err != nil {
 		t.Fatal(err)
 	}

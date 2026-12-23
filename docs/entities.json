@@ -23,6 +23,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsIgnoredStatement",
+      "table": "dns_ignored_statement",
+      "marking": "technical",
+      "reason": "That an event said the platform's own project has no name source or was deleted, which is shown and not followed",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-dns-service/internal/store.DnsProject",
       "table": "dns_project",
       "marking": "projection",

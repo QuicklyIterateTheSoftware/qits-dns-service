@@ -33,14 +33,13 @@ type Config struct {
 	// dot. Required.
 	Domain string
 	// Environment is the deployment's own environment (QITS_ENVIRONMENT,
-	// default dev): the one environment whose names are composed, and the
-	// prefix of every wire alias.
+	// default dev): the prefix of every wire alias.
 	Environment string
 	// ZoneMode is Shadow or Write (QITS_DNS_ZONE_MODE, default shadow).
 	ZoneMode string
 	// NodeAddress is every value of QITS_DNS_NODE_ADDRESS, unparsed: the
-	// node's public IPv4 and IPv6 addresses. Empty: no public record is
-	// written and public names answer SERVFAIL.
+	// node's public IPv4 and IPv6 addresses. Empty: no record that
+	// leads to the node is written and those names answer SERVFAIL.
 	NodeAddress []string
 	// NodeAddressSetting is the name NodeAddress was read from:
 	// QITS_DNS_NODE_ADDRESS, or for one release (qits-3261) the old

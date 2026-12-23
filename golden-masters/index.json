@@ -32,7 +32,8 @@
             "ids": [],
             "instants": [
               "$.at",
-              "$.answersAt"
+              "$.names.projects[*].sources[*].readAt",
+              "$.names.projects[*].sources[*].triedAt"
             ],
             "strings": [],
             "shas": [],
@@ -42,8 +43,8 @@
       ]
     },
     {
-      "name": "a platform whose names are compared with the name sources",
-      "slug": "a-platform-whose-names-are-compared-with-the-name-sources",
+      "name": "a platform with a name source that is away",
+      "slug": "a-platform-with-a-name-source-that-is-away",
       "params": {},
       "dependsOn": [],
       "operations": [
@@ -52,15 +53,14 @@
           "method": "GET",
           "path": "/dns/api/shadow",
           "status": 200,
-          "file": "a-platform-whose-names-are-compared-with-the-name-sources/getShadow.json",
+          "file": "a-platform-with-a-name-source-that-is-away/getShadow.json",
           "frozen": {
             "ids": [],
             "instants": [
               "$.at",
-              "$.names.at",
               "$.names.projects[*].sources[*].readAt",
               "$.names.projects[*].sources[*].triedAt",
-              "$.names.differences[*].since"
+              "$.names.projects[*].ignored[*].at"
             ],
             "strings": [],
             "shas": [],

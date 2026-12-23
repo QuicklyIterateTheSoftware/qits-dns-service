@@ -27,6 +27,13 @@ type DnsGivenName struct {
 	FirstGivenAt pgtype.Timestamptz
 }
 
+type DnsIgnoredStatement struct {
+	Project    string
+	Statement  string
+	EventID    string
+	OccurredAt pgtype.Timestamptz
+}
+
 type DnsProject struct {
 	Slug                 string
 	ProjectID            string

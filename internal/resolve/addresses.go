@@ -14,8 +14,9 @@ import (
 // Addresses caches what names resolve to in the container's own resolver:
 // Docker's embedded DNS, which knows the services on the networks this
 // container shares and asks the host's resolver for every other name. It
-// never asks qits-dns itself. Like VIPs, a lookup that finds nothing keeps
-// what was known.
+// never asks qits-dns itself. A lookup that finds nothing keeps what was
+// known: a VIP changes only when the service is recreated, and a resolver
+// hiccup is no reason to drop an answer.
 //
 // The names come from the name sources, so one refresh is bounded whatever
 // they are: Parallel lookups at a time, Budget for all of them, the names

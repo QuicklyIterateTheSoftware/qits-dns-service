@@ -140,6 +140,9 @@ func (r *Reader) Pass(ctx context.Context) bool {
 	slots := make(chan struct{}, parallel)
 	for _, p := range sources {
 		for _, s := range p.Sources {
+			if s.Held {
+				continue
+			}
 			wg.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
@@ -152,8 +155,15 @@ func (r *Reader) Pass(ctx context.Context) bool {
 		}
 	}
 	wg.Wait()
+	if err := r.Projection.Forget(ctx); err != nil && ctx.Err() == nil {
+		r.Log.Warn("the lists of former name sources could not be dropped", "error", err)
+	}
 	return ok
 }
+
+// errEmpty is why a valid list without one usable name is not taken from a
+// source of the platform's own project.
+var errEmpty = errors.New("it gave a list without a usable name, which is not taken for the platform's own project")
 
 // read asks one source and stores what came of it.
 func (r *Reader) read(ctx context.Context, project string, s projection.Source) bool {
@@ -167,6 +177,10 @@ func (r *Reader) read(ctx context.Context, project string, s projection.Source) 
 		if name, refused := records.ZoneName(r.Domain, project, n); refused == "" {
 			given = append(given, name)
 		}
+	}
+	if err == nil && project == records.PlatformProject && len(given) == 0 {
+		// Valid, and it would take every name of the platform away.
+		err = errEmpty
 	}
 	key := project + " " + s.Application + " " + s.Path
 	outcome := "read"

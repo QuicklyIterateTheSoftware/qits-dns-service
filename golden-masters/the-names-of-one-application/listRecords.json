@@ -6,7 +6,7 @@
     "environment": "dev",
     "application": "qits-ci",
     "target": "service",
-    "source": "deployment",
+    "source": "source",
     "answers": {
       "zone": "A 10.231.0.3",
       "tunnel": "A 10.231.0.3",

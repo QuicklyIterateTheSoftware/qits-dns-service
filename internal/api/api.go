@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
-	"qits.wohlben.eu/qits-dns-service/internal/compare"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/responder"
 	"qits.wohlben.eu/qits-dns-service/internal/zone"
@@ -33,8 +32,6 @@ type Deps struct {
 	Engine *engine.Engine
 	// Reconciler gives the zone report.
 	Reconciler *zone.Reconciler
-	// Comparer gives the comparison with the name sources.
-	Comparer *compare.Comparer
 	// Middleware checks the bearer and the roles: auth.Validator.Middleware.
 	Middleware func(roles ...string) func(http.Handler) http.Handler
 	// ZoneMode is shadow or write.
@@ -109,9 +106,9 @@ type Shadow struct {
 	Zone     ZoneDiff `json:"zone"`
 	// At is when the last zone pass ran; null before the first.
 	At *time.Time `json:"at"`
-	// Names is what would change if the names came from the name sources;
-	// null before the first comparison.
-	Names *compare.Report `json:"names"`
+	// Names is how the name sources do, and which of their names are not
+	// used.
+	Names *engine.Sources `json:"names"`
 }
 
 // ZoneDiff is what the last zone pass wrote (write mode) or would write
@@ -120,13 +117,15 @@ type ZoneDiff struct {
 	Create []zone.Change `json:"create"`
 	Set    []zone.Change `json:"set"`
 	Delete []zone.Change `json:"delete"`
+	// Kept are records at a name that no source ever gave; they stay.
+	Kept []zone.Change `json:"kept"`
 }
 
 func (d *Deps) shadow(w http.ResponseWriter, _ *http.Request) {
 	rep := d.Reconciler.Last()
 	s := Shadow{ZoneMode: d.ZoneMode,
-		Zone:  ZoneDiff{Create: orEmpty(rep.Create), Set: orEmpty(rep.Set), Delete: orEmpty(rep.Delete)},
-		Names: d.Comparer.Last()}
+		Zone:  ZoneDiff{Create: orEmpty(rep.Create), Set: orEmpty(rep.Set), Delete: orEmpty(rep.Delete), Kept: orEmpty(rep.Kept)},
+		Names: d.Engine.Sources()}
 	if !rep.At.IsZero() {
 		s.At = &rep.At
 	}

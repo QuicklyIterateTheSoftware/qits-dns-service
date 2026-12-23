@@ -2,42 +2,39 @@
 
 The platform's DNS records (qits-3256). The application is `qits-dns`. It:
 
-- projects the deployments and the projects from the event log into its own database;
+- takes each project's names from the name sources that the project's wrapper lists (see "Name
+  sources"), and keeps their last valid lists in its own database;
 - keeps the public Hetzner zone. **The default zone mode is `shadow`: it reads the zone and reports
   the diff, and never writes.** It writes only with `QITS_DNS_ZONE_MODE=write`;
 - answers DNS in two views: the overlay view on port 53, for containers on qits-private, and the
   tunnel view on port 5300, for WireGuard peers. UDP and TCP both.
 
-The record model and the zone apply order were ported from qits-edge-service (`HostRecords`,
-`HetznerAddressRecords`, `AddressRecords`, `EnvironmentAuthority`, `PlatformApps`), without the
-qits-2292 migration. The edges are retired (qits-3261): no name answers an edge any more.
+The zone apply order was ported from qits-edge-service, which is retired (qits-3261). The names are no
+longer composed here from the deployments (qits-4994).
 
 ## Answers
 
-| Name                     | Target    | Zone                 | Tunnel view (5300)  | Overlay view (53)   |
-|--------------------------|-----------|----------------------|---------------------|---------------------|
-| node, apex               | `node`    | A/AAAA node          | A node              | A node              |
-| public host, door        | `node`    | CNAME node.<domain>. | A node              | A node              |
-| private host             | `service` | A service VIP        | A service VIP, 10 s | A service VIP, 10 s |
-| unknown name in the zone |           | (not touched)        | forwarded upstream  | REFUSED             |
-| name outside the zone    |           |                      | forwarded upstream  | REFUSED             |
+| Name                       | Target      | Zone                 | Tunnel view (5300)  | Overlay view (53)   |
+|----------------------------|-------------|----------------------|---------------------|---------------------|
+| node, apex                 | `node`      | A/AAAA node          | A node              | A node              |
+| CNAME to node.<domain>     | `node`      | CNAME node.<domain>. | A node              | A node              |
+| service                    | `service`   | A service VIP        | A service VIP, 10 s | A service VIP, 10 s |
+| addresses                  | `addresses` | A/AAAA the addresses | the addresses       | the addresses       |
+| any other CNAME            | `cname`     | CNAME its target     | A/AAAA at its end   | A/AAAA at its end   |
+| unknown name in the zone   |             | (not touched)        | forwarded upstream  | REFUSED             |
+| name outside the zone      |             |                      | forwarded upstream  | REFUSED             |
+
+The node and the apex are this service's own: `QITS_DNS_NODE_ADDRESS`. Every other name comes from a
+name source, a project's own domain (`@`) too.
 
 - Every other TTL in the views is 30 s. The zone's TTL is 60 s, Hetzner's floor.
 - Until the projection has read to the head of the log once, every name in the zone is SERVFAIL.
 - A record type other than A is NOERROR with no answer. AAAA answers the IPv6 addresses that a name
-  source stated, once the sources are served.
-- A private host whose service VIP is not known yet is SERVFAIL in the views and is neither
+  source stated.
+- A name whose service VIP is not known yet is SERVFAIL in the views and is neither
   written nor deleted in the zone.
-- `DeploymentActive.publicName: true` makes a private deployment's host public (a CNAME to node).
-  That is qits-public's `public.qits.<domain>`: in both views it answers the node, as on the
-  internet. Its internal address would be wrong: qits-public's VIP serves 8443, not 443.
 - There is no override of a target (qits-3261): `/dns/api/targets` answers 404, and V0003 dropped
   its table.
-- **A retired application loses its names with no step here.** `qits deployments retire` sends a
-  `DeploymentActive` with an empty snapshot (no `browserHost`, no `version`, no endpoints). It is
-  newer than the application's last one, so the application has no host and no name. The three
-  retired edges are also left out by name (`records.IsRetiredEdge`), in case their retirement
-  frames are missing from the log.
 - The tunnel view forwards to the `nameserver` lines of its own `/etc/resolv.conf` (or
   `QITS_DNS_UPSTREAM`), over the transport the query came on. No answer in 2 s: SERVFAIL.
 
@@ -87,7 +84,8 @@ views on UDP and TCP with the gate on.
 
 ## Events
 
-It consumes, through local DTOs, from the epoch: `DeploymentActive` (`dns.deployment-active`),
+It consumes, through local DTOs, from the epoch: `DeploymentActive` (`dns.deployment-active`, only a
+reason to read the sources again),
 `ProjectCreated`/`ProjectChanged`/`ProjectDeleted` (`dns.project-lifecycle`) and the `names` of
 `ProjectCreated`/`ProjectChanged` (`dns.project-name-sources`). The upserts are "newest wins", so a replay or
 a frame out of order changes nothing. It publishes no events.
@@ -96,8 +94,9 @@ a frame out of order changes nothing. It publishes no events.
 
 A pass runs 5 s after a change and every 10 minutes. It touches only A, AAAA and CNAME RRSets
 labelled `qits-exposure=public|private`; never TXT or unlabelled records. Deletes wait until the
-projection has read to the head of the log; before that, a seed pass writes only the node, the apex
-and the platform names. A write pass holds the postgres advisory lock `qits-dns:zone`, so only one
+projection has read to the head of the log; before that, a seed pass writes only the node and the
+apex. **Only a name that a source gave before is ever deleted** (`dns_given_name`). A labelled record at
+any other name, such as one the bootstrap wrote, stays as it is and is listed as `kept`. A write pass holds the postgres advisory lock `qits-dns:zone`, so only one
 task writes. In shadow mode every would-be change is logged as `zone record would ... (shadow,
 nothing written)` and shown by `GET /dns/api/shadow`; in write mode as `zone record created`,
 `updated` or `deleted`.
@@ -110,14 +109,15 @@ different plans flap the record; turn one off.
 ## Shadow report
 
 `GET /dns/api/shadow` and one log line per change say what the last zone pass wrote (write mode)
-or would write (shadow mode). The comparison with the edges' answers is gone with the edges.
+or would write (shadow mode). `zone.kept` are the
+records that no source gives and none ever gave. `names` says how the sources do.
 
 ## Name sources (qits-4994)
 
 A project's wrapper lists the services that know the names under its domain
 (`.config/qits/project.yml`, `names`). The project events carry the list, and every source answers
-the format in `docs/name-sources.md` of qits-deployments-goservice. **For now the lists are only read
-and compared with the names served today. Nothing they say is served or written to the zone.**
+the format in `docs/name-sources.md` of qits-deployments-goservice. The names in the last valid list of each source are what is
+served and written, and nothing else is, beside the node and the apex.
 
 - **Reading** (`internal/names`): every 3 minutes, on every handled deployment or project event, and
   sooner after a failure. One source has 10 s, 1 MiB and 300 names; its redirects are not followed.
@@ -129,19 +129,28 @@ and compared with the names served today. Nothing they say is served or written 
 - **Only a 200 with a whole, valid list changes the names.** On anything else the last list stays, in
   the database (`dns_source_list`), so across restarts too. A project event without `names`, or with
   null, keeps the known sources; `[]` states none.
+- **A name goes** when its source gives a valid list without it, when the wrapper no longer lists the
+  source, or when the project is deleted. A wrapper that replaces one source with another takes nothing
+  away until every source it lists has given a list: until then the former list stays (`listed: false`).
+- **The platform's own project, `qits`, is different**: its names lead to the services that are needed to
+  repair a mistake (git host, idp, deployer), so no single statement takes them all away. An event with no
+  source, a `ProjectDeleted` and a list without a usable name are not followed: the last sources and lists
+  stay, with a WARN, and the report shows them (`ignored` of the project, `error` of the source). A
+  shorter list still removes names.
 - **Refused**: a full name, a wildcard, a label with an underscore (`_acme-challenge`), an address no
   other host can reach, and `node.<domain>`. The source listed first wins a clash.
 - **A CNAME** answers the addresses at its end in both views. Its target outside the zone is looked
   up with the container's resolver. A loop, more than 8 steps or a target without an address is
   SERVFAIL in the views, and the zone's record stays as it is.
 - `dns_given_name` holds every name a source ever gave. The zone does not say who wrote a record
-  (the bootstrap uses this service's label), so this table is what tells them apart.
+  (the bootstrap uses this service's label), so this table is what tells them apart. A name that is
+  missing here is never deleted: until a source gives it, its record stays and the views leave it to the
+  public zone. **Do not empty this table**: old records would then stay for good.
+- `dns_deployment` is still written, though no name comes from it, so that the version before the switch
+  can run again. A later release drops it.
 
-`GET /dns/api/shadow` has the comparison in `names`, and each new finding is one log line. `ready` is
-true when nothing would change and every source gave a valid list on its last read. `differences`
-lists each name with today's and the sources' exposure, target and answers: `missing` (no source gives
-it), `new` or `changed`. `since` tells a lasting one from a deployment in progress. `projects` says how
-the reads went; `refused` and `clashes` which names are not used. Each task compares for itself.
+`names` of `GET /dns/api/shadow` has each source with its last read, its last error and its number of
+names, and the names that are not used: `refused` and `clashes`. Each of those is one WARN in the log.
 
 ## Configuration
 
@@ -150,7 +159,7 @@ the reads went; `refused` and `clashes` which names are not used. Each task comp
 | `QITS_DOMAIN`                  | (required)                                   | The zone |
 | `QITS_ENVIRONMENT`             | `dev`                                        | The environment; names the wire aliases |
 | `QITS_DNS_ZONE_MODE`           | `shadow`                                     | `shadow` or `write` |
-| `QITS_DNS_NODE_ADDRESS`        | (none)                                       | The node's addresses, comma-separated: a setting of qits-dns in qits-deployments. Empty: no public record is written or deleted, and public names are SERVFAIL |
+| `QITS_DNS_NODE_ADDRESS`        | (none)                                       | The node's addresses, comma-separated: a setting of qits-dns in qits-deployments. Empty: no record that leads to the node is written, no public one is deleted, and those names are SERVFAIL |
 | `QITS_EDGE_DNS_NODE_ADDRESS`   | (none)                                       | The old name of `QITS_DNS_NODE_ADDRESS`, read for one release when the new one is empty (a WARN at start says so) |
 | `QITS_DNS_OVERLAY_LISTEN`      | `:53`                                        | Overlay view |
 | `QITS_DNS_TUNNEL_LISTEN`       | `:5300`                                      | Tunnel view |

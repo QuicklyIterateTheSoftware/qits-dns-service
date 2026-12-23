@@ -19,7 +19,6 @@ import (
 
 	"qits.wohlben.eu/qits-dns-service/internal/api"
 	internalcert "qits.wohlben.eu/qits-dns-service/internal/certificate"
-	"qits.wohlben.eu/qits-dns-service/internal/compare"
 	"qits.wohlben.eu/qits-dns-service/internal/config"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/ingress"
@@ -99,14 +98,13 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 
-	eng := &engine.Engine{Config: cfg, VIPs: &resolve.VIPs{Log: log}, Log: log}
+	eng := &engine.Engine{Config: cfg, Log: log, VIPs: &resolve.Addresses{Log: log},
+		Hosts: &resolve.Addresses{Network: "ip", MinAge: 30 * time.Second, Log: log}}
 	proj := &projection.Projection{DB: pool, Log: log}
 	eng.Projection = proj
-	// The name sources (qits-4994) are read and compared beside today's names.
-	// Nothing they say is served yet.
-	comparer := &compare.Comparer{Engine: eng, Projection: proj, Log: log,
-		VIPs: &resolve.Addresses{}, Hosts: &resolve.Addresses{Network: "ip", MinAge: 30 * time.Second}}
-	reader := &names.Reader{Projection: proj, Domain: cfg.Domain, Environment: cfg.Environment, Changed: comparer.Poke, Log: log}
+	// The name sources (qits-4994): the engine serves the lists the reader
+	// stored, and never waits for a source itself.
+	reader := &names.Reader{Projection: proj, Domain: cfg.Domain, Environment: cfg.Environment, Changed: eng.Poke, Log: log}
 	proj.Changed = func() {
 		eng.Poke()
 		reader.Poke()
@@ -175,7 +173,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	go eng.Run(ctx)
 	go reconciler.Run(ctx)
 	go reader.Run(ctx)
-	go comparer.Run(ctx)
 
 	var probes health.Registry
 	sockets := func(context.Context) error {
@@ -202,7 +199,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 
 	validator := auth.NewValidator()
 	deps := &api.Deps{
-		Engine: eng, Reconciler: reconciler, Comparer: comparer,
+		Engine: eng, Reconciler: reconciler,
 		Middleware: validator.Middleware,
 		ZoneMode:   cfg.ZoneMode, Log: log,
 	}

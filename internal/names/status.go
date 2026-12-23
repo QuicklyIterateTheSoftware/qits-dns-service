@@ -13,6 +13,9 @@ type ProjectStatus struct {
 	// Known is false while no event said which sources the project has.
 	Known   bool           `json:"known"`
 	Sources []SourceStatus `json:"sources"`
+	// Ignored are what events said of the platform's own project and was not
+	// followed.
+	Ignored []projection.Ignored `json:"ignored"`
 }
 
 // SourceStatus is one source, how its last read went and what it may not
@@ -20,6 +23,9 @@ type ProjectStatus struct {
 type SourceStatus struct {
 	Application string `json:"application"`
 	Path        string `json:"path"`
+	// Listed is false for a source that the wrapper no longer lists, whose
+	// names stay until every one it lists has given a list.
+	Listed bool `json:"listed"`
 	// Names is how many names its last valid list has; null before the first.
 	Names *int `json:"names"`
 	// ReadAt is when that list was read, TriedAt when the source was last asked.
@@ -33,9 +39,9 @@ type SourceStatus struct {
 func Status(projects []projection.ProjectNames) []ProjectStatus {
 	out := []ProjectStatus{}
 	for _, p := range projects {
-		ps := ProjectStatus{Project: p.Project, Known: p.Known, Sources: []SourceStatus{}}
+		ps := ProjectStatus{Project: p.Project, Known: p.Known, Sources: []SourceStatus{}, Ignored: append([]projection.Ignored{}, p.Ignored...)}
 		for _, s := range p.Sources {
-			st := SourceStatus{Application: s.Application, Path: s.Path, ReadAt: instant(s.ReadAt), TriedAt: instant(s.TriedAt)}
+			st := SourceStatus{Application: s.Application, Path: s.Path, Listed: !s.Held, ReadAt: instant(s.ReadAt), TriedAt: instant(s.TriedAt)}
 			if s.Names != nil {
 				n := len(s.Names)
 				st.Names = &n

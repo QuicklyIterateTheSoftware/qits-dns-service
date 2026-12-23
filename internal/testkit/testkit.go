@@ -27,7 +27,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"qits.wohlben.eu/qits-dns-service/internal/api"
-	"qits.wohlben.eu/qits-dns-service/internal/compare"
 	"qits.wohlben.eu/qits-dns-service/internal/config"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
@@ -214,7 +213,6 @@ type Env struct {
 	Engine     *engine.Engine
 	Projection *projection.Projection
 	Reconciler *zone.Reconciler
-	Comparer   *compare.Comparer
 	// VIPs is what the fake container resolver answers: alias to address.
 	VIPs map[string]string
 	// Register registers the routes on another mux: the OpenAPI check's
@@ -235,8 +233,8 @@ func Start(t testing.TB, records zone.Records) *Env {
 		}
 		return nil, nil
 	}
-	vips := &resolve.VIPs{Log: log, Lookup: lookup}
-	eng := &engine.Engine{Config: Config(), VIPs: vips, Log: log}
+	eng := &engine.Engine{Config: Config(), Log: log, VIPs: &resolve.Addresses{Lookup: lookup, Log: log},
+		Hosts: &resolve.Addresses{Lookup: lookup, Network: "ip", Log: log}}
 	proj := &projection.Projection{DB: pool, Log: log, Changed: eng.Poke}
 	eng.Projection = proj
 	rec := &zone.Reconciler{Input: eng.Input, Zone: func(context.Context) (zone.Records, error) { return records, nil }, Log: log}
@@ -244,14 +242,12 @@ func Start(t testing.TB, records zone.Records) *Env {
 	if err := eng.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	comparer := &compare.Comparer{Engine: eng, Projection: proj, Log: log,
-		VIPs: &resolve.Addresses{Lookup: lookup}, Hosts: &resolve.Addresses{Lookup: lookup, Network: "ip"}}
-	deps := &api.Deps{Engine: eng, Reconciler: rec, Comparer: comparer, Middleware: (&auth.Validator{IdpURL: idp.URL}).Middleware,
+	deps := &api.Deps{Engine: eng, Reconciler: rec, Middleware: (&auth.Validator{IdpURL: idp.URL}).Middleware,
 		ZoneMode: config.Shadow, Log: log}
 	var probes health.Registry
 	srv := httptest.NewServer(server.New(deps, &probes))
 	t.Cleanup(srv.Close)
-	env.URL, env.Engine, env.Projection, env.Reconciler, env.Comparer = srv.URL, eng, proj, rec, comparer
+	env.URL, env.Engine, env.Projection, env.Reconciler = srv.URL, eng, proj, rec
 	env.Register = func(mux api.Mux) { server.Register(mux, deps, &probes) }
 	return env
 }
@@ -288,12 +284,11 @@ func (e *Env) Request(t testing.TB, method, path, bearer, body string) (*http.Re
 func (e *Env) Reset(t testing.TB) {
 	t.Helper()
 	_, err := e.DB.Exec(context.Background(),
-		"truncate dns_deployment, dns_project, dns_project_sources, dns_source_list, dns_given_name; update dns_state set reached_head_at = null")
+		"truncate dns_deployment, dns_project, dns_project_sources, dns_source_list, dns_given_name, dns_ignored_statement; update dns_state set reached_head_at = null")
 	if err != nil {
 		t.Fatal(err)
 	}
 	clear(e.VIPs)
-	e.Comparer.Forget()
 	if err := e.Engine.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}

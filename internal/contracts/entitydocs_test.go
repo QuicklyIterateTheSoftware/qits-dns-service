@@ -20,6 +20,8 @@ var entityDocs = entitydocs.Options{
 			"so that a source that is away keeps its names, and how the last read went"),
 		"dns_given_name": entitydocs.Technical("Every name a name source ever gave: only these may be removed " +
 			"because no source gives them any more"),
+		"dns_ignored_statement": entitydocs.Technical("That an event said the platform's own project has no name " +
+			"source or was deleted, which is shown and not followed"),
 		"dns_state": entitydocs.Technical("When the event listeners last read to the head of the log: the gate " +
 			"for zone deletes and answers in the zone, not product data"),
 	},

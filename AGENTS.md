@@ -16,8 +16,12 @@ No test skips. The Postgres tests start an embedded Postgres; a test package tha
   call that writes goes through the recorder in `internal/zone/reconcile.go`.
 - **The zone is shared.** Touch only A, AAAA and CNAME RRSets labelled `qits-exposure`. Never TXT,
   never unlabelled records.
-- **The record model is this service's own.** It was ported from qits-edge, which is retired
-  (qits-3261).
+- **No name is made up here.** The node and the apex come from `QITS_DNS_NODE_ADDRESS`, every other name
+  from a name source (qits-4994). Never compose one from a deployment or a code list.
+- **Delete only what a source gave.** Only a name in `dns_given_name` may lose its record; the bootstrap
+  writes records with this service's label before any source gives them.
+- **Reading a source needs nothing of qits-dns.** It goes to the wire alias, which docker answers. Never
+  through a name of the zone, a certificate or a token.
 - **A name source is not trusted.** Everything it says goes through `names.Parse` and
   `records.ZoneName`; reading it never holds up an answer or a zone pass.
 - **The VIP must not move.** `.config/qits/deployments.yml` declares no volumes, publishes,

@@ -14,13 +14,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"qits.wohlben.eu/qits-dns-service/internal/config"
+	"qits.wohlben.eu/qits-dns-service/internal/names"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 	"qits.wohlben.eu/qits-dns-service/internal/resolve"
@@ -32,7 +32,9 @@ import (
 type Engine struct {
 	Config     config.Config
 	Projection *projection.Projection
-	VIPs       *resolve.VIPs
+	// VIPs are the services' addresses by wire alias, Hosts those of the
+	// CNAME targets outside the names.
+	VIPs, Hosts *resolve.Addresses
 	// Reconciler, when set, is asked for a pass whenever the state moved.
 	Reconciler *zone.Reconciler
 	// CaughtUp reports whether the event listeners have read to the head
@@ -42,12 +44,14 @@ type Engine struct {
 	Interval time.Duration
 	Log      *slog.Logger
 
-	current  atomic.Pointer[responder.Current]
-	snapshot atomic.Pointer[projection.Snapshot]
-	pokes    chan struct{}
-	once     sync.Once
-	marked   atomic.Bool
-	last     string
+	current atomic.Pointer[responder.Current]
+	state   atomic.Pointer[zone.Input]
+	sources atomic.Pointer[Sources]
+	pokes   chan struct{}
+	once    sync.Once
+	marked  atomic.Bool
+	last    string
+	said    map[records.Finding]bool
 }
 
 func (e *Engine) init() {
@@ -113,7 +117,7 @@ func (e *Engine) tick(ctx context.Context) {
 	}
 }
 
-// Reload reads the projection, refreshes the VIPs it needs and swaps the
+// Reload reads the projection, looks up what its names need and swaps the
 // answers. When anything moved, it asks the reconciler for a pass.
 func (e *Engine) Reload(ctx context.Context) error {
 	e.init()
@@ -121,32 +125,28 @@ func (e *Engine) Reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	in := e.input(snap)
-	model := records.Build(in.State, nil)
-	var aliases []string
-	for _, n := range model.Names {
-		if n.Exposure == records.Private {
-			aliases = append(aliases, n.Alias)
-		}
-	}
-	slices.Sort(aliases)
-	aliases = slices.Compact(aliases)
+	in, findings := e.input(snap)
+	aliases, hosts := in.Model.Needs()
 	e.VIPs.Refresh(ctx, aliases)
+	e.Hosts.Refresh(ctx, hosts)
 	var node []netip.Addr
 	for _, a := range zone.NodeAddresses(e.Config.NodeAddress, nil) {
 		if ip, err := netip.ParseAddr(a); err == nil && ip.Is4() {
 			node = append(node, ip)
 		}
 	}
-	cur := &responder.Current{
-		Model:         model,
+	e.report(findings)
+	e.sources.Store(&Sources{Projects: names.Status(snap.Projects),
+		Refused: names.Findings(findings.Refused), Clashes: names.Findings(findings.Clashes)})
+	e.state.Store(&in)
+	e.current.Store(&responder.Current{
+		Model:         in.Model,
 		Authoritative: in.Authoritative,
 		Node:          node,
-		VIP:           e.VIPs.Get,
-	}
-	e.snapshot.Store(&snap)
-	e.current.Store(cur)
-	fingerprint := e.fingerprint(in, model, aliases)
+		VIP:           e.VIPs.First,
+		Host:          e.Hosts.Get,
+	})
+	fingerprint := e.fingerprint(in, aliases, hosts)
 	if fingerprint != e.last {
 		e.last = fingerprint
 		if e.Reconciler != nil {
@@ -156,53 +156,80 @@ func (e *Engine) Reload(ctx context.Context) error {
 	return nil
 }
 
+// Sources are how the name sources do, and which of their names are not used.
+type Sources struct {
+	Projects []names.ProjectStatus `json:"projects"`
+	Refused  []records.Finding     `json:"refused"`
+	Clashes  []records.Finding     `json:"clashes"`
+}
+
+// Sources are the state of the name sources at the last load; nil before it.
+func (e *Engine) Sources() *Sources { return e.sources.Load() }
+
+// report logs each name that is not used once while that lasts.
+func (e *Engine) report(f records.Findings) {
+	now := map[records.Finding]bool{}
+	say := func(msg string, found []records.Finding) {
+		for _, f := range found {
+			if now[f] = true; !e.said[f] {
+				e.Log.Warn(msg, "project", f.Project, "application", f.Application, "name", f.Name, "reason", f.Reason)
+			}
+		}
+	}
+	say("a name source gives a name it may not give; it is not used", f.Refused)
+	say("two name sources give the same name; the first one's is used", f.Clashes)
+	e.said = now
+}
+
 // Input is what one zone pass plans from, read fresh from the database.
 func (e *Engine) Input(ctx context.Context) (zone.Input, error) {
 	snap, err := e.Projection.Load(ctx)
 	if err != nil {
 		return zone.Input{}, err
 	}
-	return e.input(snap), nil
+	in, _ := e.input(snap)
+	return in, nil
 }
 
-func (e *Engine) input(snap projection.Snapshot) zone.Input {
+func (e *Engine) input(snap projection.Snapshot) (zone.Input, records.Findings) {
+	model, findings := records.FromSources(e.Config.Domain, e.Config.Environment, projection.Lists(snap.Projects))
 	return zone.Input{
 		Authoritative: !snap.ReachedHead.IsZero(),
-		State: records.State{
-			Domain:       e.Config.Domain,
-			Environments: []string{e.Config.Environment},
-			Default:      e.Config.Environment,
-			Projects:     snap.Projects,
-			Deployments:  snap.Deployments,
-		},
-		NodeAddress: e.Config.NodeAddress,
-		VIP:         e.VIPs.Get,
-	}
+		Model:         model,
+		Given:         snap.Given,
+		NodeAddress:   e.Config.NodeAddress,
+		VIP:           e.VIPs.First,
+		Host:          e.Hosts.Get,
+	}, findings
 }
 
-func (e *Engine) fingerprint(in zone.Input, model *records.Model, aliases []string) string {
+func (e *Engine) fingerprint(in zone.Input, aliases, hosts []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%v|", in.Authoritative)
-	for _, n := range model.Names {
-		fmt.Fprintf(&b, "%s %s %s %s;", n.Name, n.Exposure, n.Target, n.Alias)
+	for _, n := range in.Model.Names {
+		fmt.Fprintf(&b, "%s %s %s %s %s %v;", n.Name, n.Exposure, n.Target, n.Alias, n.CNAME, n.Addresses)
 	}
 	for _, a := range aliases {
-		v, _ := e.VIPs.Get(a)
+		v, _ := e.VIPs.First(a)
 		fmt.Fprintf(&b, "%s=%s;", a, v)
+	}
+	for _, h := range hosts {
+		_, known := e.Hosts.Get(h)
+		fmt.Fprintf(&b, "%s=%v;", h, known)
 	}
 	return b.String()
 }
 
 // Plan is the zone plan of the current state, for the records API.
 func (e *Engine) Plan() (zone.Plan, bool) {
-	snap := e.snapshot.Load()
-	if snap == nil {
+	in := e.state.Load()
+	if in == nil {
 		return zone.Plan{}, false
 	}
-	in := e.input(*snap)
 	node := zone.NodeAddresses(in.NodeAddress, nil)
 	if !in.Authoritative {
-		return zone.MakePlan(records.Seed(in.State, nil), zone.Inputs{Node: node}), true
+		own, _ := records.FromSources(in.Model.Domain, "", nil)
+		return zone.MakePlan(own, zone.Inputs{Node: node}), true
 	}
-	return zone.MakePlan(records.Build(in.State, nil), zone.Inputs{Node: node, VIP: in.VIP}), true
+	return zone.MakePlan(in.Model, zone.Inputs{Node: node, VIP: in.VIP, Host: in.Host}), true
 }

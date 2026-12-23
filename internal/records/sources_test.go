@@ -106,7 +106,7 @@ func TestACNAMEIsFollowedToAddresses(t *testing.T) {
 			t.Errorf("%s: %v %v", name, a, err)
 		}
 	}
-	// The node is what a composed public name has, so it is the same target.
+	// The node's own name is the target node: no lookup.
 	if n, _ := m.Lookup("node.acme.wohlben.eu"); n.Target != TargetNode || n.CNAME != "" {
 		t.Errorf("%+v", n)
 	}

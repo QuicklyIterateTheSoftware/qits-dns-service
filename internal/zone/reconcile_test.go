@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 
@@ -135,36 +134,57 @@ type estate struct {
 	authoritative bool
 	vip           string
 	node          []string
-	projects      map[string]bool
-	environments  []string
-	deployments   []records.Deployment
-	vips          map[string]string
+	// projects are the projects whose own domain leads to the node.
+	projects []string
+	names    []records.SourceName
+	vips     map[string]string
+	// given, when not nil, are the names a source ever gave; nil is every
+	// name, so that a case about something else needs no list.
+	given map[string]bool
 }
 
 func newEstate() *estate {
-	return &estate{authoritative: true, vip: vip, projects: map[string]bool{"qits": false}, environments: []string{"dev"}}
+	return &estate{authoritative: true, vip: vip, projects: []string{"qits"}}
 }
 
-// withdraw is a private (or other) deployment with a host.
-func (e *estate) withdraw(env, app, host, exposure string) *estate {
-	e.deployments = append(e.deployments, records.Deployment{Environment: env, Application: app, Host: host, Exposure: exposure})
+// withdraw is a private service of the qits project.
+func (e *estate) withdraw(app, host string) *estate {
+	e.names = append(e.names, records.SourceName{Name: host, Exposure: Private, Service: "dev-" + app})
 	return e
 }
 
-// serve is a public deployment per host.
-func (e *estate) serve(env string, hosts ...string) *estate {
+// serve is a public name of the qits project per host.
+func (e *estate) serve(hosts ...string) *estate {
 	for _, h := range hosts {
-		e.deployments = append(e.deployments, records.Deployment{Environment: env, Application: "app-" + h, Host: h, Exposure: "public"})
+		e.names = append(e.names, records.SourceName{Name: h, Exposure: Public, CNAME: "node.wohlben.eu"})
 	}
 	return e
 }
 
-func (e *estate) input() Input {
+func (e *estate) model() *records.Model {
+	var all []records.ProjectSources
+	for _, p := range e.projects {
+		all = append(all, records.ProjectSources{Project: p, Lists: []records.SourceList{{Application: "door",
+			Names: []records.SourceName{{Name: "@", Exposure: Public, CNAME: "node.wohlben.eu"}}}}})
+	}
+	all = append(all, records.ProjectSources{Project: "qits", Lists: []records.SourceList{{Application: "deployer", Names: e.names}}})
+	m, _ := records.FromSources("wohlben.eu", "dev", all)
+	return m
+}
+
+func (e *estate) input(z *fakeZone) Input {
+	given := e.given
+	if given == nil {
+		given = map[string]bool{}
+		for _, r := range z.rrsets {
+			given[r.Name] = true
+		}
+	}
 	return Input{
 		Authoritative: e.authoritative,
-		State: records.State{Domain: "wohlben.eu", Environments: e.environments, Default: "dev",
-			Projects: e.projects, Deployments: e.deployments},
-		NodeAddress: e.node,
+		Model:         e.model(),
+		Given:         given,
+		NodeAddress:   e.node,
 		VIP: func(alias string) (string, bool) {
 			if v, ok := e.vips[alias]; ok {
 				return v, ok
@@ -184,7 +204,7 @@ type harness struct {
 func newHarness() *harness {
 	h := &harness{zone: newZone(), estate: newEstate()}
 	h.r = &Reconciler{
-		Input: func(context.Context) (Input, error) { return h.estate.input(), nil },
+		Input: func(context.Context) (Input, error) { return h.estate.input(h.zone), nil },
 		Zone: func(context.Context) (Records, error) {
 			h.asked++
 			return h.zone, nil
@@ -209,18 +229,11 @@ func equal(t *testing.T, want, got []string, msg ...string) {
 	}
 }
 
-// converged puts the platform labels' CNAMEs of the qits project in place,
-// which the edge's suite did not plan (its estate left PlatformApps out).
-func converged(z *fakeZone) {
-	z.put("idp.qits", "CNAME", 60, Public, target)
-	z.put("registry.qits", "CNAME", 60, Public, target)
-}
-
 // ---- the private hosts (qits-2273) ----
 
 func TestCreatesTheMissingRecordsForEveryPrivateHost(t *testing.T) {
 	h := newHarness()
-	h.estate.withdraw("dev", "qits-projects", "projects", "private").withdraw("dev", "qits-mcp", "mcp", "private")
+	h.estate.withdraw("qits-projects", "projects").withdraw("qits-mcp", "mcp")
 	h.pass(t)
 	equal(t, []string{"create mcp.qits A " + vip, "create projects.qits A " + vip}, h.zone.writes)
 	if h.asked != 1 {
@@ -241,7 +254,7 @@ func TestCreatesTheMissingRecordsForEveryPrivateHost(t *testing.T) {
 
 func TestDeletesTheStaleLabelledOnes(t *testing.T) {
 	h := newHarness()
-	h.estate.withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.withdraw("qits-projects", "projects")
 	h.zone.put("projects.qits", "A", 60, Private, vip)
 	h.zone.put("retired.qits", "A", 60, Private, vip)
 	h.pass(t)
@@ -261,9 +274,9 @@ func TestLeavesUnlabelledRRSetsAlone(t *testing.T) {
 
 func TestANameThatHoldsAnUnlabelledAOrCNAMEIsSkipped(t *testing.T) {
 	h := newHarness()
-	h.estate.withdraw("dev", "qits-projects", "projects", "private").
-		withdraw("dev", "qits-mcp", "mcp", "private").
-		withdraw("dev", "qits-ci", "ci", "private")
+	h.estate.withdraw("qits-projects", "projects").
+		withdraw("qits-mcp", "mcp").
+		withdraw("qits-ci", "ci")
 	h.zone.put("projects.qits", "A", 300, "", "203.0.113.7")
 	h.zone.put("mcp.qits", "CNAME", 300, "", "elsewhere.example.")
 	h.zone.put("ci.qits", "TXT", 300, "", `"not an address"`)
@@ -277,7 +290,7 @@ func TestANameThatHoldsAnUnlabelledAOrCNAMEIsSkipped(t *testing.T) {
 func TestWithoutANodeAddressNothingIsWrittenBeforeTheProjectionIsAuthoritative(t *testing.T) {
 	h := newHarness()
 	h.estate.authoritative = false
-	h.estate.withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.withdraw("qits-projects", "projects")
 	h.zone.put("retired.qits", "A", 60, Private, vip)
 	h.pass(t)
 	equal(t, nil, h.zone.writes)
@@ -290,7 +303,7 @@ func TestWithoutANodeAddressNothingIsWrittenBeforeTheProjectionIsAuthoritative(t
 // no vip address any more).
 func TestWithoutANodeAddressThePrivateHalfStillRuns(t *testing.T) {
 	h := newHarness()
-	h.estate.withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.withdraw("qits-projects", "projects")
 	h.zone.put("retired.qits", "A", 60, Private, vip)
 	h.pass(t)
 	equal(t, []string{"create projects.qits A " + vip, "delete retired.qits A"}, h.zone.writes)
@@ -312,7 +325,7 @@ func TestAProcessWithoutTheWriterLockMakesNoHetznerCall(t *testing.T) {
 
 func TestAZoneThatCannotBeReachedWritesNothing(t *testing.T) {
 	h := newHarness()
-	h.estate.withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.withdraw("qits-projects", "projects")
 	h.r.Zone = func(context.Context) (Records, error) { return nil, errors.New("the Hetzner token file is empty") }
 	if err := h.r.Pass(context.Background()); err == nil {
 		t.Fatal("the pass succeeded")
@@ -322,7 +335,7 @@ func TestAZoneThatCannotBeReachedWritesNothing(t *testing.T) {
 
 func TestAChangedValueIsSetAndAWrongTTLChanged(t *testing.T) {
 	h := newHarness()
-	h.estate.withdraw("dev", "qits-projects", "projects", "private").withdraw("dev", "qits-mcp", "mcp", "private")
+	h.estate.withdraw("qits-projects", "projects").withdraw("qits-mcp", "mcp")
 	h.zone.put("projects.qits", "A", 60, Private, "10.231.0.9")
 	h.zone.put("mcp.qits", "A", 300, Private, vip)
 	h.pass(t)
@@ -335,7 +348,7 @@ func TestAChangedValueIsSetAndAWrongTTLChanged(t *testing.T) {
 func TestAFailedListAbortsThePassWithNoWrites(t *testing.T) {
 	h := newHarness()
 	h.estate.node = []string{nodeIP}
-	h.estate.serve("dev", "ci").withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.zone.onOwned = func() error { return errors.New("HTTP 503") }
 	h.zone.put("retired.qits", "A", 60, Private, vip)
 	h.r.Safely(context.Background())
@@ -345,181 +358,22 @@ func TestAFailedListAbortsThePassWithNoWrites(t *testing.T) {
 func TestAFailedLookupAbortsThePassBeforeAnyWrite(t *testing.T) {
 	h := newHarness()
 	h.estate.node = []string{nodeIP}
-	h.estate.serve("dev", "ci").withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.zone.onGet = func(string, string) error { return errors.New("HTTP 503") }
 	h.zone.put("stale.qits", "CNAME", 60, Public, target)
 	h.r.Safely(context.Background())
 	equal(t, nil, h.zone.writes)
 }
 
-// ---- the public names (qits-2292) ----
-
-func names(ws []Want) []string {
-	var out []string
-	for _, w := range ws {
-		out = append(out, w.Name)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func TestTheDesiredSetIsTheNodeTheApexAndACNAMEPerHostAndDoor(t *testing.T) {
-	s := records.State{Domain: "wohlben.eu", Environments: []string{"dev", "prod"}, Default: "dev",
-		Projects: map[string]bool{"qits": false, "acme": true},
-		Deployments: []records.Deployment{
-			{Environment: "dev", Application: "qits-ci", Host: "ci"},
-			{Environment: "dev", Application: "qits-landing", Host: "landing"},
-			{Environment: "prod", Application: "qits-ci", Host: "ci"},
-			{Environment: "dev", Application: "qits-projects", Host: "projects", Exposure: "private"},
-		}}
-	p := MakePlan(records.Build(s, nil), Inputs{Node: []string{nodeIP, "2a01:4f8:c17:1::1"}, VIP: everyVIP})
-	wantNode := []Want{{"node", "A", []string{nodeIP}, Public}, {"node", "AAAA", []string{"2a01:4f8:c17:1::1"}, Public}}
-	if !wantsEqual(wantNode, p.Node) {
-		t.Fatalf("node %v", p.Node)
-	}
-	wantApex := []Want{{"@", "A", []string{nodeIP}, Public}, {"@", "AAAA", []string{"2a01:4f8:c17:1::1"}, Public}}
-	if !wantsEqual(wantApex, p.Apex) {
-		t.Fatalf("apex %v", p.Apex)
-	}
-	// qits is env-less: its apps in the default environment only, its door,
-	// and `landing` IS the door. acme has environments: a door per
-	// environment beside its own, and the apps under each.
-	equal(t, []string{"acme", "ci.dev.acme", "ci.prod.acme", "ci.qits", "dev.acme", "idp.dev.acme", "idp.prod.acme",
-		"idp.qits", "prod.acme", "qits", "registry.dev.acme", "registry.prod.acme", "registry.qits"}, names(p.CNAMEs))
-	for _, w := range p.CNAMEs {
-		if w.Type != "CNAME" || !slices.Equal(w.Values, []string{target}) || w.Exposure != Public {
-			t.Fatal(w)
-		}
-	}
-	if !wantsEqual([]Want{{"projects.dev.acme", "A", []string{vip}, Private}, {"projects.qits", "A", []string{vip}, Private}}, p.Privates) {
-		t.Fatalf("privates %v", p.Privates)
-	}
-}
-
-func wantsEqual(a, b []Want) bool {
-	return slices.EqualFunc(a, b, func(x, y Want) bool {
-		return x.Name == y.Name && x.Type == y.Type && x.Exposure == y.Exposure && slices.Equal(x.Values, y.Values)
-	})
-}
-
-func TestAPlatformLabelWithdrawnAsPrivateGetsItsVIPNotACNAME(t *testing.T) {
-	// qits-2747, qits-2829: a code label follows the deployer's exposure.
-	s := records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev", Projects: map[string]bool{"qits": false},
-		Deployments: []records.Deployment{
-			{Environment: "dev", Application: "qits-idp", Host: "idp", Exposure: "private"},
-			{Environment: "dev", Application: "qits-artifacts", Host: "registry", Exposure: "private"},
-		}}
-	p := MakePlan(records.Build(s, nil), Inputs{Node: []string{nodeIP}, VIP: everyVIP})
-	cnames := names(p.CNAMEs)
-	if slices.Contains(cnames, "idp.qits") || slices.Contains(cnames, "registry.qits") {
-		t.Fatal(cnames)
-	}
-	equal(t, []string{"idp.qits", "registry.qits"}, names(p.Privates))
-}
-
-func TestTheDesiredSetHasACNAMEPerPlatformAppInEveryServedEnvironment(t *testing.T) {
-	s := records.State{Domain: "wohlben.eu", Environments: []string{"dev", "prod"}, Default: "dev",
-		Projects: map[string]bool{"qits": false, "acme": true},
-		Deployments: []records.Deployment{
-			{Environment: "dev", Application: "qits-ci", Host: "ci"},
-			{Environment: "dev", Application: "qits-artifacts", Host: "registry"},
-		}}
-	got := names(MakePlan(records.Build(s, nil), Inputs{Node: []string{nodeIP}}).CNAMEs)
-	for _, app := range []string{"registry", "idp"} {
-		for _, n := range []string{app + ".qits", app + ".dev.acme", app + ".prod.acme"} {
-			count := 0
-			for _, g := range got {
-				if g == n {
-					count++
-				}
-			}
-			if count != 1 {
-				t.Fatalf("%s %d times", n, count)
-			}
-		}
-	}
-	if !slices.Contains(got, "ci.qits") || slices.Contains(got, "ci.prod.acme") {
-		t.Fatal("the deployments serve ci in dev only", got)
-	}
-}
-
-func TestTheSeedPassWritesTheNodeTheApexAndThePlatformAppsAndDeletesNothing(t *testing.T) {
-	h := newHarness()
-	h.estate.authoritative = false
-	h.estate.node = []string{nodeIP}
-	h.estate.projects = map[string]bool{}
-	h.estate.serve("dev", "ci").withdraw("dev", "qits-projects", "projects", "private")
-	h.zone.put("retired.qits", "CNAME", 60, Public, target)
-	h.zone.put("stale.qits", "A", 60, Private, vip)
-	h.pass(t)
-	// No project yet: qits is composed anyway, the way the edge routes it.
-	equal(t, []string{"create node A " + nodeIP, "create idp.qits CNAME " + target, "create registry.qits CNAME " + target,
-		"create @ A " + nodeIP}, h.zone.writes)
-	if _, ok := h.zone.at("retired.qits", "CNAME"); !ok {
-		t.Fatal("deleted")
-	}
-	if _, ok := h.zone.at("stale.qits", "A"); !ok {
-		t.Fatal("deleted")
-	}
-	h.zone.writes = nil
-	h.pass(t)
-	equal(t, nil, h.zone.writes, "a seeded zone is left alone")
-
-	h.estate.authoritative = true
-	h.estate.projects = map[string]bool{"qits": false}
-	h.pass(t)
-	if !slices.Contains(h.zone.writes, "delete retired.qits CNAME") {
-		t.Fatal("the full pass takes over", h.zone.writes)
-	}
-}
-
-func TestTheSeedPassSkipsACollidingUnlabelledRecordAndSwitchesNoType(t *testing.T) {
-	h := newHarness()
-	h.estate.authoritative = false
-	h.estate.node = []string{nodeIP}
-	h.zone.put("registry.qits", "A", 300, "", "203.0.113.7")
-	h.zone.put("idp.qits", "A", 60, Private, vip)
-	h.pass(t)
-	equal(t, []string{"create node A " + nodeIP, "create @ A " + nodeIP}, h.zone.writes)
-	if r, _ := h.zone.at("registry.qits", "A"); r.Values[0] != "203.0.113.7" {
-		t.Fatal(r)
-	}
-	if r, _ := h.zone.at("idp.qits", "A"); r.Exposure() != Private {
-		t.Fatal(r)
-	}
-}
-
-func TestAProjectWithTheSlugNodeGetsNoNodeRecordAndNoCNAME(t *testing.T) {
-	h := newHarness()
-	h.estate.node = []string{nodeIP}
-	h.estate.projects = map[string]bool{"qits": false, "node": false}
-	h.estate.serve("dev", "ci")
-	h.zone.put("node", "A", 60, Public, nodeIP)
-	p := MakePlan(records.Build(h.estate.input().State, nil), Inputs{Node: h.estate.node})
-	if len(p.Node) != 0 || slices.Contains(names(p.CNAMEs), "node") {
-		t.Fatal(p)
-	}
-	converged(h.zone)
-	h.zone.put("qits", "CNAME", 60, Public, target)
-	h.zone.put("ci.qits", "CNAME", 60, Public, target)
-	h.pass(t)
-	equal(t, []string{"create @ A " + nodeIP}, h.zone.writes, "the apex, and nothing else")
-	if _, ok := h.zone.at("node", "A"); !ok {
-		t.Fatal("the reserved name is not deleted either")
-	}
-}
-
 func TestAFreshZoneGetsTheNodeFirstThenTheCNAMEsThenTheApex(t *testing.T) {
 	h := newHarness()
 	h.estate.node = []string{nodeIP}
-	h.estate.serve("dev", "ci", "idp").withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.pass(t)
 	equal(t, []string{
 		"create node A " + nodeIP,
 		"create projects.qits A " + vip,
 		"create ci.qits CNAME " + target,
-		"create idp.qits CNAME " + target,
-		"create registry.qits CNAME " + target,
 		"create qits CNAME " + target,
 		"create @ A " + nodeIP,
 	}, h.zone.writes)
@@ -534,7 +388,7 @@ func TestAFreshZoneGetsTheNodeFirstThenTheCNAMEsThenTheApex(t *testing.T) {
 func TestANodeThatCannotBeWrittenGetsNoCNAMEWritten(t *testing.T) {
 	h := newHarness()
 	h.estate.node = []string{nodeIP}
-	h.estate.serve("dev", "ci")
+	h.estate.serve("ci")
 	h.zone.onCreate = func(name string) error {
 		if name == "node" {
 			return errors.New("HTTP 422")
@@ -548,15 +402,13 @@ func TestANodeThatCannotBeWrittenGetsNoCNAMEWritten(t *testing.T) {
 func TestDeletesComeAfterEveryCreate(t *testing.T) {
 	h := newHarness()
 	h.estate.node = []string{nodeIP}
-	h.estate.serve("dev", "ci")
+	h.estate.serve("ci")
 	h.zone.put("retired.qits", "CNAME", 60, Public, target)
 	h.zone.put("node", "AAAA", 60, Public, "2a01:4f8:c17:1::1")
 	h.pass(t)
 	equal(t, []string{
 		"create node A " + nodeIP,
 		"create ci.qits CNAME " + target,
-		"create idp.qits CNAME " + target,
-		"create registry.qits CNAME " + target,
 		"create qits CNAME " + target,
 		"create @ A " + nodeIP,
 		"delete node AAAA",
@@ -567,11 +419,10 @@ func TestDeletesComeAfterEveryCreate(t *testing.T) {
 func TestAnApplicationTurningPublicSwitchesItsRecordInOnePass(t *testing.T) {
 	h := newHarness()
 	h.estate.node = []string{nodeIP}
-	h.estate.serve("dev", "stt")
+	h.estate.serve("stt")
 	h.zone.put("node", "A", 60, Public, nodeIP)
 	h.zone.put("@", "A", 60, Public, nodeIP)
 	h.zone.put("qits", "CNAME", 60, Public, target)
-	converged(h.zone)
 	h.zone.put("stt.qits", "A", 60, Private, vip)
 	h.pass(t)
 	equal(t, []string{"delete stt.qits A", "create stt.qits CNAME " + target}, h.zone.writes)
@@ -580,11 +431,10 @@ func TestAnApplicationTurningPublicSwitchesItsRecordInOnePass(t *testing.T) {
 func TestAnApplicationTurningPrivateSwitchesItsRecordInOnePass(t *testing.T) {
 	h := newHarness()
 	h.estate.node = []string{nodeIP}
-	h.estate.withdraw("dev", "qits-stt", "stt", "private")
+	h.estate.withdraw("qits-stt", "stt")
 	h.zone.put("node", "A", 60, Public, nodeIP)
 	h.zone.put("@", "A", 60, Public, nodeIP)
 	h.zone.put("qits", "CNAME", 60, Public, target)
-	converged(h.zone)
 	h.zone.put("stt.qits", "CNAME", 60, Public, target)
 	h.pass(t)
 	equal(t, []string{"delete stt.qits CNAME", "create stt.qits A " + vip}, h.zone.writes)
@@ -593,7 +443,7 @@ func TestAnApplicationTurningPrivateSwitchesItsRecordInOnePass(t *testing.T) {
 func TestAnUnlabelledCNAMEAtAPublicNameIsSkipped(t *testing.T) {
 	h := newHarness()
 	h.estate.node = []string{nodeIP}
-	h.estate.serve("dev", "status")
+	h.estate.serve("status")
 	h.zone.put("status.qits", "CNAME", 300, "", "statuspage.example.")
 	h.pass(t)
 	for _, w := range h.zone.writes {
@@ -605,7 +455,7 @@ func TestAnUnlabelledCNAMEAtAPublicNameIsSkipped(t *testing.T) {
 
 func TestWithoutANodeAddressNoPublicRecordIsWrittenOrDeleted(t *testing.T) {
 	h := newHarness()
-	h.estate.serve("dev", "ci").withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.zone.put("ci.qits", "CNAME", 60, Public, target)
 	h.zone.put("retired.qits", "CNAME", 60, Public, target)
 	h.zone.put("qits", "A", 300, "", nodeIP)
@@ -623,14 +473,12 @@ func TestAPrivateNameWithoutAKnownVIPStays(t *testing.T) {
 	h := newHarness()
 	h.estate.vip = ""
 	h.estate.node = []string{nodeIP}
-	h.estate.serve("dev", "ci").withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.zone.put("projects.qits", "A", 60, Private, vip)
 	h.pass(t)
 	equal(t, []string{
 		"create node A " + nodeIP,
 		"create ci.qits CNAME " + target,
-		"create idp.qits CNAME " + target,
-		"create registry.qits CNAME " + target,
 		"create qits CNAME " + target,
 		"create @ A " + nodeIP,
 	}, h.zone.writes)
@@ -649,8 +497,8 @@ func TestOwnedShadowsAreSwitchedOrDeleted(t *testing.T) {
 	h.zone.put("acme", "A", 60, Private, nodeIP)
 	h.zone.put("*.acme", "A", 60, Private, nodeIP)
 	h.estate.node = []string{nodeIP}
-	h.estate.projects = map[string]bool{"qits": false, "acme": false}
-	h.estate.serve("dev", "ci").withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.projects = []string{"qits", "acme"}
+	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.pass(t)
 	// The door switches A -> CNAME back to back; the wildcard shadows go last.
 	w := h.zone.writes
@@ -677,7 +525,7 @@ func TestWithoutANodeAddressOwnedShadowsStay(t *testing.T) {
 	h.zone.put("projects.qits", "A", 60, Private, vip)
 	h.zone.put("qits", "A", 60, Private, nodeIP)
 	h.zone.put("*.qits", "A", 60, Private, nodeIP)
-	h.estate.withdraw("dev", "qits-projects", "projects", "private")
+	h.estate.withdraw("qits-projects", "projects")
 	h.pass(t)
 	equal(t, nil, h.zone.writes, "they may still be what answers below them")
 }
@@ -730,11 +578,10 @@ func TestShadowModeWritesNothingAndReportsTheDiff(t *testing.T) {
 	h.r.Write = false
 	h.r.Lock = func(context.Context) (func(), bool, error) { t.Fatal("shadow takes no lock"); return nil, false, nil }
 	h.estate.node = []string{nodeIP}
-	h.estate.serve("dev", "stt")
+	h.estate.serve("stt")
 	h.zone.put("node", "A", 300, Public, nodeIP)
 	h.zone.put("@", "A", 60, Public, nodeIP)
 	h.zone.put("qits", "CNAME", 60, Public, target)
-	converged(h.zone)
 	h.zone.put("stt.qits", "A", 60, Private, vip)
 	h.zone.put("retired.qits", "A", 60, Private, vip)
 	h.pass(t)
@@ -755,29 +602,12 @@ func TestShadowModeWritesNothingAndReportsTheDiff(t *testing.T) {
 
 func TestAPrivateNameIsTheVIPAndWaitsWhileItIsUnknown(t *testing.T) {
 	h := newHarness()
-	h.estate.deployments = []records.Deployment{
-		{Environment: "dev", Application: "qits-mirror", Host: "mirror", Exposure: "private"},
-		{Environment: "dev", Application: "qits-ci", Host: "ci", Exposure: "private"},
-	}
+	h.estate.withdraw("qits-mirror", "mirror").withdraw("qits-ci", "ci")
 	h.estate.vip = ""
 	h.estate.vips = map[string]string{"dev-qits-mirror": "10.231.0.7"}
 	h.zone.put("ci.qits", "A", 60, Private, vip)
 	h.pass(t)
 	equal(t, []string{"create mirror.qits A 10.231.0.7"}, h.zone.writes, "ci's VIP is unknown: its record is neither moved nor deleted")
-}
-
-func TestAPublicNameOfAPrivateDeploymentIsACNAME(t *testing.T) {
-	h := newHarness()
-	h.estate.node = []string{nodeIP}
-	h.estate.deployments = []records.Deployment{
-		{Environment: "dev", Application: "qits-public", Host: "public", Exposure: "private", PublicName: true},
-	}
-	h.zone.put("node", "A", 60, Public, nodeIP)
-	h.zone.put("@", "A", 60, Public, nodeIP)
-	h.zone.put("qits", "CNAME", 60, Public, target)
-	converged(h.zone)
-	h.pass(t)
-	equal(t, []string{"create public.qits CNAME " + target}, h.zone.writes)
 }
 
 // The live case of 2026-12-07: the edge holds public.qits as a private A,
@@ -789,13 +619,10 @@ func TestShadowNeverLogsAsIfItHadWritten(t *testing.T) {
 	h.r.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	h.r.Write = false
 	h.estate.node = []string{nodeIP}
-	h.estate.deployments = []records.Deployment{
-		{Environment: "dev", Application: "qits-public", Host: "public", Exposure: "private", PublicName: true},
-	}
+	h.estate.serve("public")
 	h.zone.put("node", "A", 60, Public, nodeIP)
 	h.zone.put("@", "A", 60, Public, nodeIP)
 	h.zone.put("qits", "CNAME", 60, Public, target)
-	converged(h.zone)
 	h.zone.put("public.qits", "A", 60, Private, vip)
 	h.pass(t)
 	equal(t, nil, h.zone.writes, "shadow never writes")
@@ -820,7 +647,7 @@ func TestAChangePutBackBetweenTwoWritePassesIsAWARN(t *testing.T) {
 	h := newHarness()
 	var logs strings.Builder
 	h.r.Log = slog.New(slog.NewTextHandler(&logs, nil))
-	h.estate.withdraw("dev", "qits-ci", "ci", "private")
+	h.estate.withdraw("qits-ci", "ci")
 	h.pass(t)
 	h.pass(t)
 	if strings.Contains(logs.String(), "level=WARN") {
@@ -833,33 +660,77 @@ func TestAChangePutBackBetweenTwoWritePassesIsAWARN(t *testing.T) {
 	}
 }
 
-// With the edges gone (qits-3261) a private name's zone record is its
-// service VIP, and a private name whose VIP is
-// not known yet is neither written nor deleted.
-func TestAPrivateNameIsWrittenWithItsServiceVIP(t *testing.T) {
-	s := records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev", Projects: map[string]bool{"qits": false},
-		Deployments: []records.Deployment{
-			{Environment: "dev", Application: "qits-ci", Host: "ci", Exposure: "private"},
-			{Environment: "dev", Application: "qits-docs", Host: "docs", Exposure: "private"},
-			{Environment: "dev", Application: "qits-stt", Host: "stt", Exposure: "private"},
-		}}
-	vips := map[string]string{"dev-qits-ci": "10.231.0.3", "dev-qits-docs": "10.231.0.4"}
-	p := MakePlan(records.Build(s, nil), Inputs{Node: []string{nodeIP}, VIP: func(a string) (string, bool) { v, ok := vips[a]; return v, ok }})
-	if !p.PrivateActive {
-		t.Fatal("the private half is active")
+// Before the projection has read to the head of the log only the node and the
+// apex are written, whatever the lists say, and nothing is deleted.
+func TestTheSeedPassWritesOnlyTheNodeAndTheApex(t *testing.T) {
+	h := newHarness()
+	h.estate.authoritative = false
+	h.estate.node = []string{nodeIP}
+	h.estate.serve("ci").withdraw("qits-projects", "projects")
+	h.zone.put("retired.qits", "CNAME", 60, Public, target)
+	h.zone.put("registry.qits", "CNAME", 60, Public, target)
+	h.pass(t)
+	equal(t, []string{"create node A " + nodeIP, "create @ A " + nodeIP}, h.zone.writes)
+	h.zone.writes = nil
+	h.pass(t)
+	equal(t, nil, h.zone.writes, "a seeded zone is left alone")
+}
+
+// The cold bootstrap: it wrote records with this service's label before any
+// source gave their names, and the first valid list lacks most of them. They
+// stay until a source gives them, which then owns them.
+func TestOnlyANameThatASourceGaveIsRemoved(t *testing.T) {
+	h := newHarness()
+	h.estate.node = []string{nodeIP}
+	h.estate.projects = nil
+	h.zone.put("registry.qits", "CNAME", 60, Public, target)
+	h.zone.put("idp.qits", "A", 60, Private, "10.231.0.2")
+	h.zone.put("events.qits", "A", 60, Private, "10.231.0.3")
+	h.zone.put("_acme-challenge.qits", "TXT", 300, "", `"digest"`)
+	h.zone.put("node", "A", 60, Public, nodeIP)
+	h.zone.put("node", "AAAA", 60, Public, "2a01:4f8:c17:1::1")
+	h.zone.put("@", "A", 60, Public, nodeIP)
+
+	h.estate.withdraw("qits-events", "events")
+	h.estate.given = map[string]bool{"events.qits": true}
+	h.pass(t)
+	equal(t, []string{"set events.qits A " + vip, "delete node AAAA"}, h.zone.writes, "the node's own record has a stated origin")
+	var kept []string
+	for _, k := range h.r.Last().Kept {
+		kept = append(kept, k.Name+" "+k.Type)
 	}
-	if !wantsEqual([]Want{{"ci.qits", "A", []string{"10.231.0.3"}, Private}, {"docs.qits", "A", []string{"10.231.0.4"}, Private}}, p.Privates) {
-		t.Fatalf("privates %v", p.Privates)
+	equal(t, []string{"idp.qits A", "registry.qits CNAME"}, kept)
+
+	// The registry is deployed: the source has it now, with another target.
+	h.zone.writes = nil
+	h.estate.withdraw("qits-artifacts", "registry")
+	h.estate.given["registry.qits"] = true
+	h.pass(t)
+	equal(t, []string{"delete registry.qits CNAME", "create registry.qits A " + vip}, h.zone.writes)
+
+	// And gone again: what a source gave, its list can take away.
+	h.zone.writes = nil
+	h.estate.names = nil
+	h.pass(t)
+	equal(t, []string{"delete events.qits A", "delete registry.qits A"}, h.zone.writes)
+	if _, ok := h.zone.at("idp.qits", "A"); !ok {
+		t.Fatal("a name that no source ever gave was deleted")
 	}
-	if !p.Reserved["stt.qits"] {
-		t.Fatalf("reserved %v", p.Reserved)
+	if _, ok := h.zone.at("_acme-challenge.qits", "TXT"); !ok {
+		t.Fatal("the challenge was deleted")
 	}
 }
 
-// everyVIP knows vip for every alias.
-func everyVIP(string) (string, bool) { return vip, true }
+// Without a node address a name that leads to the node stays, whatever label
+// its record has.
+func TestANameThatLeadsToTheNodeWaitsForItsAddress(t *testing.T) {
+	h := newHarness()
+	h.estate.names = []records.SourceName{{Name: "vpn", Exposure: Private, CNAME: "node.wohlben.eu"}}
+	h.zone.put("vpn.qits", "CNAME", 60, Private, target)
+	h.pass(t)
+	equal(t, nil, h.zone.writes)
+}
 
-// What a name source can state and a composed name cannot (qits-4994).
 func TestThePlanOfTheTargetsASourceStates(t *testing.T) {
 	name := func(n, exposure string) records.SourceName { return records.SourceName{Name: n, Exposure: exposure} }
 	both, out, gone, loop, public := name("both", "private"), name("out", "public"), name("gone", "public"), name("loop", "private"), name("public", "public")

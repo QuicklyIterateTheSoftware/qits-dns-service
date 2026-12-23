@@ -3,8 +3,8 @@ package zone
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -16,14 +16,18 @@ import (
 // Input is what one pass reads, behind one seam so a test pins it.
 type Input struct {
 	// Authoritative is false until the projection has read to the head of
-	// the log once: then a seed pass writes only what code knows.
+	// the log once: then a seed pass writes only the node and the apex.
 	Authoritative bool
-	// State is the projection's state.
-	State records.State
+	// Model are the names; Given the names a source ever gave, relative to
+	// the zone: no other name's record is ever deleted.
+	Model *records.Model
+	Given map[string]bool
 	// NodeAddress is the node address setting, unparsed.
 	NodeAddress []string
 	// VIP is a wire alias's service VIP, false while unknown.
 	VIP func(alias string) (string, bool)
+	// Host are the addresses of a CNAME's target outside Model.
+	Host func(name string) ([]netip.Addr, bool)
 }
 
 // Change is one write a pass made, or in shadow would make.
@@ -38,11 +42,15 @@ type Change struct {
 // Report is the last pass: the zone writes it made (write mode) or would
 // make (shadow mode).
 type Report struct {
-	Mode   string    `json:"-"`
-	Create []Change  `json:"create"`
-	Set    []Change  `json:"set"`
-	Delete []Change  `json:"delete"`
-	At     time.Time `json:"-"`
+	Mode   string   `json:"-"`
+	Create []Change `json:"create"`
+	Set    []Change `json:"set"`
+	Delete []Change `json:"delete"`
+	// Kept are records with this service's label at a name that no source
+	// gives, and that none ever gave: the bootstrap wrote them, or a version
+	// before the name sources. They stay as they are.
+	Kept []Change  `json:"kept"`
+	At   time.Time `json:"-"`
 	// Seed is true when the pass was a seed pass.
 	Seed bool `json:"-"`
 }
@@ -156,10 +164,6 @@ func (r *Reconciler) Pass(ctx context.Context) error {
 	r.init()
 	r.run.Lock()
 	defer r.run.Unlock()
-	in, err := r.Input(ctx)
-	if err != nil {
-		return err
-	}
 	if r.Write && r.Lock != nil {
 		release, ok, err := r.Lock(ctx)
 		if err != nil {
@@ -172,6 +176,12 @@ func (r *Reconciler) Pass(ctx context.Context) error {
 		defer release()
 		r.forget("writer")
 	}
+	// Read under the lock, so that this pass does not undo what another
+	// process wrote from a newer state.
+	in, err := r.Input(ctx)
+	if err != nil {
+		return err
+	}
 	node := NodeAddresses(in.NodeAddress, r.warnInvalid)
 	if !in.Authoritative {
 		return r.seed(ctx, in, node)
@@ -182,41 +192,28 @@ func (r *Reconciler) Pass(ctx context.Context) error {
 	} else {
 		r.forget("public")
 	}
-	model := records.Build(in.State, r.warnOutside(in.State.Domain))
-	if node != nil && slices.Contains(model.Projects, records.NodeLabel) {
-		r.note("reserved", "zone records: a project has the slug 'node', which is the node's own name; no node record and no CNAME is written while it exists, because its door would be a CNAME to itself")
-	} else {
-		r.forget("reserved")
-	}
-	vip := in.VIP
-	if vip == nil {
-		vip = func(string) (string, bool) { return "", false }
-	}
-	plan := MakePlan(model, Inputs{Node: node, VIP: vip})
 	zone, err := r.zone(ctx)
 	if err != nil {
 		return err
 	}
-	return r.apply(ctx, zone, plan, false)
+	return r.apply(ctx, zone, MakePlan(in.Model, Inputs{Node: node, VIP: in.VIP, Host: in.Host}), in.Given, false)
 }
 
 // seed is the seed pass (qits-2293): before the projection has read to the
-// head of the log, only the names code knows are created or set. Nothing is
-// deleted, no type switched; the private half waits.
+// head of the log, only the node and the apex are created or set. Nothing is
+// deleted and no type switched.
 func (r *Reconciler) seed(ctx context.Context, in Input, node []string) error {
 	if node == nil {
 		r.Log.Debug("zone records wait for the projection to read to the head of the log")
 		return nil
 	}
-	r.note("seed", "zone records: the projection has not read to the head of the log yet; a seed pass writes only the node, the apex and the platform applications' names "+
-		fmt.Sprint(records.PlatformLabels())+", and deletes nothing")
-	model := records.Seed(in.State, r.warnOutside(in.State.Domain))
-	plan := MakePlan(model, Inputs{Node: node})
+	r.note("seed", "zone records: the projection has not read to the head of the log yet; a seed pass writes only the node and the apex, and deletes nothing")
 	zone, err := r.zone(ctx)
 	if err != nil {
 		return err
 	}
-	return r.apply(ctx, zone, plan, true)
+	own, _ := records.FromSources(in.Model.Domain, "", nil)
+	return r.apply(ctx, zone, MakePlan(own, Inputs{Node: node}), nil, true)
 }
 
 func (r *Reconciler) zone(ctx context.Context) (*recorder, error) {
@@ -255,8 +252,14 @@ const (
 // A name that holds an unlabelled record of a conflicting type, one a person
 // made, is skipped with one WARN.
 //
+// Only a name that a source gave before (given) is ever removed, beside a
+// stale record of the node or the apex. The zone's label does not say who
+// wrote a record: the bootstrap uses it too, for names that it needs before
+// any source gives them. From the first list that has such a name on, the
+// source owns it.
+//
 // A seed pass makes only the creates and sets.
-func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, seed bool) error {
+func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, given map[string]bool, seed bool) error {
 	// ---- reads: all of them, before any write ----
 	owned, err := zone.Owned(ctx)
 	if err != nil {
@@ -357,6 +360,10 @@ func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, seed 
 				// or the switch's delete failed): the old record still answers.
 				continue
 			}
+			if !given[name] && name != records.NodeLabel && name != records.Apex {
+				zone.report.Kept = append(zone.report.Kept, Change{Name: name, Type: typ, Values: rr.Values, Exposure: rr.Exposure(), TTL: rr.TTL})
+				continue
+			}
 			base := strings.TrimPrefix(name, "*.")
 			covering := strings.HasPrefix(name, "*.")
 			for other := range actual {
@@ -370,7 +377,7 @@ func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, seed 
 				if !plan.PublicActive || !nodeInPlace || !p.allInPlaceBelow(base, plan) {
 					continue
 				}
-			} else if rr.Exposure() == Public && !plan.PublicActive || rr.Exposure() == Private && !plan.PrivateActive {
+			} else if rr.Exposure() == Public && !plan.PublicActive {
 				continue
 			}
 			p.delete(ctx, name, typ)
@@ -426,6 +433,9 @@ func (r *Reconciler) finish(zone *recorder, seed bool) {
 	}
 	if rep.Delete == nil {
 		rep.Delete = []Change{}
+	}
+	if rep.Kept == nil {
+		rep.Kept = []Change{}
 	}
 	r.mu.Lock()
 	r.last = rep
@@ -617,12 +627,6 @@ func (r *Reconciler) warnInvalid(v string) {
 	r.mu.Unlock()
 	if !seen {
 		r.Log.Warn("zone records: a node address is not an IPv4 or IPv6 literal and is ignored", "value", v)
-	}
-}
-
-func (r *Reconciler) warnOutside(domain string) func(string) {
-	return func(name string) {
-		r.Log.Warn("a composed name is outside the zone; no record is written for it", "name", name, "zone", domain)
 	}
 }
 

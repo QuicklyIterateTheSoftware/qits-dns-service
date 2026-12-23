@@ -3,10 +3,13 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-dns-service/internal/projection"
+	"qits.wohlben.eu/qits-dns-service/internal/records"
 	"qits.wohlben.eu/qits-dns-service/internal/testkit"
 	"qits.wohlben.eu/qits-eventstream-golib"
 )
@@ -17,12 +20,13 @@ func start(t *testing.T) *testkit.Env {
 	env := testkit.Start(t, testkit.NewZone())
 	ctx := context.Background()
 	p := env.Projection
-	if err := p.Project(ctx, eventstream.Frame{ID: "0", Name: "ProjectCreated", OccurredAt: time.Now(),
-		Payload: `{"projectId":"p-qits","slug":"qits","supportsEnvironments":false}`}); err != nil {
+	f := eventstream.Frame{ID: "0", Name: "ProjectCreated", OccurredAt: time.Now(),
+		Payload: `{"projectId":"p-qits","slug":"qits","supportsEnvironments":false,"names":[{"application":"src","path":"/names"}]}`}
+	if err := errors.Join(p.Project(ctx, f), p.ProjectSources(ctx, f)); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Deployment(ctx, eventstream.Frame{ID: "1", Name: "DeploymentActive", OccurredAt: time.Now(),
-		Payload: `{"applicationName":"qits-ci","environmentName":"dev","browserHost":"ci","exposure":"private","finishedAt":"2026-01-01T00:00:00Z","endpoints":[{"path":"/ci"}]}`}); err != nil {
+	if err := p.StoreAttempt(ctx, projection.Attempt{Project: "qits", Source: projection.Source{Application: "src", Path: "/names"}, Asked: time.Now(),
+		Names: []records.SourceName{{Name: "ci", Exposure: "private", Service: "dev-qits-ci"}}, Given: []string{"ci.qits"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.MarkReachedHead(ctx, time.Now()); err != nil {

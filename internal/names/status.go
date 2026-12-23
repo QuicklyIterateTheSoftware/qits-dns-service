@@ -20,6 +20,9 @@ type ProjectStatus struct {
 type SourceStatus struct {
 	Application string `json:"application"`
 	Path        string `json:"path"`
+	// Listed is false for a source that the wrapper no longer lists, whose
+	// names stay until every one it lists has given a list.
+	Listed bool `json:"listed"`
 	// Names is how many names its last valid list has; null before the first.
 	Names *int `json:"names"`
 	// ReadAt is when that list was read, TriedAt when the source was last asked.
@@ -35,7 +38,7 @@ func Status(projects []projection.ProjectNames) []ProjectStatus {
 	for _, p := range projects {
 		ps := ProjectStatus{Project: p.Project, Known: p.Known, Sources: []SourceStatus{}}
 		for _, s := range p.Sources {
-			st := SourceStatus{Application: s.Application, Path: s.Path, ReadAt: instant(s.ReadAt), TriedAt: instant(s.TriedAt)}
+			st := SourceStatus{Application: s.Application, Path: s.Path, Listed: !s.Held, ReadAt: instant(s.ReadAt), TriedAt: instant(s.TriedAt)}
 			if s.Names != nil {
 				n := len(s.Names)
 				st.Names = &n

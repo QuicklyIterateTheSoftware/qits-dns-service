@@ -22,6 +22,10 @@ type SourceList struct {
 	Application string
 	Path        string
 	Names       []SourceName
+	// Held is a list of a source that the wrapper no longer states, kept
+	// while a source it states has given none yet. What is left out of it is
+	// no finding.
+	Held bool
 }
 
 // ProjectSources are the lists of the sources a project's wrapper states, in
@@ -92,21 +96,21 @@ func FromSources(domain, environment string, projects []ProjectSources) (*Model,
 	}
 	owner := map[string]string{}
 	var out Findings
-	var slugs []string
 	for _, p := range projects {
-		slugs = append(slugs, p.Project)
 		for _, l := range p.Lists {
 			for _, s := range l.Names {
 				finding := Finding{Project: p.Project, Application: l.Application, Name: s.Name}
 				rel, refused := ZoneName(domain, p.Project, s)
 				if refused != "" {
-					finding.Reason = refused
-					out.Refused = append(out.Refused, finding)
+					if finding.Reason = refused; !l.Held {
+						out.Refused = append(out.Refused, finding)
+					}
 					continue
 				}
 				if first, taken := owner[rel]; taken {
-					finding.Reason = "given by " + first + " already, which is listed first"
-					out.Clashes = append(out.Clashes, finding)
+					if finding.Reason = "given by " + first + " already, which is listed first"; !l.Held {
+						out.Clashes = append(out.Clashes, finding)
+					}
 					continue
 				}
 				owner[rel] = l.Application
@@ -123,7 +127,7 @@ func FromSources(domain, environment string, projects []ProjectSources) (*Model,
 				case len(s.Addresses) > 0:
 					n.Target, n.Addresses = TargetAddresses, s.Addresses
 				case s.CNAME == NodeLabel+"."+domain:
-					// What every composed public name is.
+					// The node's own name: its addresses, without a lookup.
 					n.Target = TargetNode
 				default:
 					n.Target, n.CNAME = TargetCNAME, s.CNAME
@@ -132,7 +136,5 @@ func FromSources(domain, environment string, projects []ProjectSources) (*Model,
 			}
 		}
 	}
-	m := index(domain, names)
-	m.Projects = slugs
-	return m, out
+	return index(domain, names), out
 }

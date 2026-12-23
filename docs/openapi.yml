@@ -31,14 +31,17 @@ components:
           type: [string, "null"]
         application:
           type: [string, "null"]
-          description: The application behind the name; null for the node, the apex and the doors
+          description: The application whose service the name answers; null for every other target
         target:
           type: string
-          enum: [node, service]
-          description: node, the node's public addresses, for every public name; service, the service's VIP, for every private name
+          enum: [node, service, addresses, cname]
+          description: >-
+            node, the node's public addresses; service, the service's VIP; addresses, the ones the
+            name source states; cname, whatever another name answers
         source:
           type: string
-          enum: [platform, deployment]
+          enum: [platform, source]
+          description: platform, qits-dns's own setting, for the node and the apex; source, a name source
         answers:
           $ref: "#/components/schemas/Answers"
     Answers:
@@ -103,12 +106,17 @@ components:
           description: In the wrapper's order
           items:
             type: object
-            required: [application, path, names, readAt, triedAt, error]
+            required: [application, path, listed, names, readAt, triedAt, error]
             properties:
               application:
                 type: string
               path:
                 type: string
+              listed:
+                type: boolean
+                description: >-
+                  false for a source that the wrapper no longer lists; its names stay until every
+                  source it lists has given a list
               names:
                 type: [integer, "null"]
                 description: How many names its last valid list has; null before the first
@@ -123,76 +131,25 @@ components:
               error:
                 type: [string, "null"]
                 description: Why the last attempt gave no valid list; the list before it stays
-    ComparedName:
+    NameSources:
       type: [object, "null"]
-      required: [exposure, target, service, zone, tunnel, overlay]
+      description: How the name sources do, and which of their names are not used
+      required: [projects, refused, clashes]
       properties:
-        exposure:
-          type: string
-          enum: [public, private]
-        target:
-          type: string
-          description: node, service, addresses, or "cname <name>"
-        service:
-          type: [string, "null"]
-          description: The service's name on the private network, for the target service
-        zone:
-          type: [string, "null"]
-        tunnel:
-          type: string
-        overlay:
-          type: string
-    NameComparison:
-      type: [object, "null"]
-      description: >-
-        What would change if the names came from the name sources (qits-4994). Nothing of it is
-        served. null before the first comparison
-      required: [at, ready, compared, projects, refused, clashes, differences]
-      properties:
-        at:
-          type: string
-          format: date-time
-        ready:
-          type: boolean
-          description: Nothing would change, and every source of every project gave a valid list on its last read
-        compared:
-          type: integer
-          description: How many names both sides have
         projects:
           type: array
           items:
             $ref: "#/components/schemas/NameSourceProject"
         refused:
           type: array
+          description: Names a source may not give
           items:
             $ref: "#/components/schemas/Finding"
         clashes:
           type: array
+          description: Names that a source listed earlier gives already
           items:
             $ref: "#/components/schemas/Finding"
-        differences:
-          type: array
-          items:
-            type: object
-            required: [name, difference, since, today, then]
-            properties:
-              name:
-                type: string
-                description: Relative to the zone
-              difference:
-                type: string
-                enum: [missing, new, changed]
-                description: >-
-                  missing, served today and given by no source; new, given and not served today;
-                  changed, not the same exposure, target or answer
-              since:
-                type: string
-                format: date-time
-                description: When the answering task first saw it so; a deployment in progress makes one that passes
-              today:
-                $ref: "#/components/schemas/ComparedName"
-              then:
-                $ref: "#/components/schemas/ComparedName"
     Shadow:
       type: object
       required: [zoneMode, zone, at, names]
@@ -203,7 +160,7 @@ components:
         zone:
           type: object
           description: What the last zone pass wrote (write) or would write (shadow)
-          required: [create, set, delete]
+          required: [create, set, delete, kept]
           properties:
             create:
               type: array
@@ -217,17 +174,24 @@ components:
               type: array
               items:
                 $ref: "#/components/schemas/Change"
+            kept:
+              type: array
+              description: >-
+                Records at a name that no source gives and none ever gave, such as the bootstrap's;
+                they stay as they are
+              items:
+                $ref: "#/components/schemas/Change"
         at:
           type: [string, "null"]
           format: date-time
           description: When the last zone pass ran
         names:
-          $ref: "#/components/schemas/NameComparison"
+          $ref: "#/components/schemas/NameSources"
 x-qits-action-groups:
   dns:
     summary: "The platform's DNS records in qits-dns: every name with what it answers in the public zone and in its two views, and the shadow report of what it would change."
     notes:
-      - "The views: overlay (port 53) answers containers on qits-private; tunnel (port 5300) answers WireGuard peers through 100.96.0.1. A private name answers the service's own address (target service); a public name answers the node (target node)."
+      - "The views: overlay (port 53) answers containers on qits-private; tunnel (port 5300) answers WireGuard peers through 100.96.0.1. The name sources that a project's wrapper lists give its names, and each says what its name answers: a service's own address, the node, stated addresses or another name."
       - "qits-dns is a private app: on a workstation it answers through `qits network-access up`."
 x-qits-subtrees:
   /dns/q/:
@@ -242,7 +206,7 @@ paths:
       x-qits-action:
         version: 1
         command: dns records
-        summary: "List every name qits-dns knows, sorted by name: its exposure, environment and application, its target (node or service) and where that came from (platform or deployment), and what it answers in the public zone, the tunnel view and the overlay view."
+        summary: "List every name qits-dns knows, sorted by name: its exposure, environment and application, its target (node, service, addresses or cname) and where that came from (platform or source), and what it answers in the public zone, the tunnel view and the overlay view."
         notes:
           - "An answer is \"A <address>[,...]\", \"CNAME <name>\", or an rcode (SERVFAIL until the service has read its events once). An empty zone answer means nothing is written for the name."
           - "HTTP 503: the service has not read its projection yet; try again shortly."

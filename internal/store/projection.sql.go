@@ -11,43 +11,54 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const listDeployments = `-- name: ListDeployments :many
-select environment, application, host, exposure, ingress, public_name, routed
-from dns_deployment
-order by environment, application
+const deleteUnusedSourceLists = `-- name: DeleteUnusedSourceLists :execrows
+delete from dns_source_list l
+where not exists (select 1 from dns_project p where p.slug = l.project and p.present)
+   or exists (
+       select 1
+       from dns_project p
+       join dns_project_sources s on s.slug = p.slug and s.project_id = p.project_id
+       where p.slug = l.project
+         and not s.sources @> jsonb_build_array(jsonb_build_object('application', l.application, 'path', l.path))
+         and not exists (
+             select 1
+             from jsonb_array_elements(s.sources) stated
+             where not exists (
+                 select 1
+                 from dns_source_list g
+                 where g.project = l.project
+                   and g.application = stated ->> 'application'
+                   and g.path = stated ->> 'path'
+                   and g.names is not null)))
 `
 
-type ListDeploymentsRow struct {
-	Environment string
-	Application string
-	Host        pgtype.Text
-	Exposure    string
-	Ingress     string
-	PublicName  bool
-	Routed      bool
+// The lists of a project that is gone, and of a source no longer stated once every stated one has a
+// list.
+func (q *Queries) DeleteUnusedSourceLists(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUnusedSourceLists)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-func (q *Queries) ListDeployments(ctx context.Context) ([]ListDeploymentsRow, error) {
-	rows, err := q.db.Query(ctx, listDeployments)
+const listGivenNames = `-- name: ListGivenNames :many
+select name from dns_given_name order by name
+`
+
+func (q *Queries) ListGivenNames(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listGivenNames)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListDeploymentsRow
+	var items []string
 	for rows.Next() {
-		var i ListDeploymentsRow
-		if err := rows.Scan(
-			&i.Environment,
-			&i.Application,
-			&i.Host,
-			&i.Exposure,
-			&i.Ingress,
-			&i.PublicName,
-			&i.Routed,
-		); err != nil {
+		var name string
+		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, name)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -80,38 +91,6 @@ func (q *Queries) ListProjectSources(ctx context.Context) ([]ListProjectSourcesR
 	for rows.Next() {
 		var i ListProjectSourcesRow
 		if err := rows.Scan(&i.Slug, &i.Sources); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listProjects = `-- name: ListProjects :many
-select slug, supports_environments
-from dns_project
-where present
-order by slug
-`
-
-type ListProjectsRow struct {
-	Slug                 string
-	SupportsEnvironments bool
-}
-
-func (q *Queries) ListProjects(ctx context.Context) ([]ListProjectsRow, error) {
-	rows, err := q.db.Query(ctx, listProjects)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListProjectsRow
-	for rows.Next() {
-		var i ListProjectsRow
-		if err := rows.Scan(&i.Slug, &i.SupportsEnvironments); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

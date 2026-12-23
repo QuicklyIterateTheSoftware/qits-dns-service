@@ -19,7 +19,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"qits.wohlben.eu/qits-dns-service/internal/records"
 	"qits.wohlben.eu/qits-dns-service/internal/store"
 	"qits.wohlben.eu/qits-eventstream-golib"
 )
@@ -86,7 +85,10 @@ type deploymentActive struct {
 }
 
 // Deployment records one DeploymentActive: newest per (environment,
-// application) by finishedAt, then event id.
+// application) by finishedAt, then event id. No name comes from it any more
+// (qits-4994): it says that the name sources are worth reading again. The row
+// is still written for the version before, which serves names from it, so
+// that going back to that version finds the table as it left it.
 func (p *Projection) Deployment(ctx context.Context, f eventstream.Frame) error {
 	var e deploymentActive
 	if err := f.Decode(&e); err != nil {
@@ -115,7 +117,7 @@ func (p *Projection) Deployment(ctx context.Context, f eventstream.Frame) error 
 		Environment: e.EnvironmentName,
 		Application: e.ApplicationName,
 		Host:        host,
-		Exposure:    orDefault(e.Exposure, records.Public),
+		Exposure:    orDefault(e.Exposure, "public"),
 		Ingress:     orDefault(e.Ingress, "edge"),
 		PublicName:  e.PublicName != nil && *e.PublicName,
 		// A public_name deployment (qits-public) is a name even with no
@@ -171,11 +173,12 @@ func (p *Projection) Project(ctx context.Context, f eventstream.Frame) error {
 
 // Snapshot is the whole projection, as Load read it.
 type Snapshot struct {
-	// Deployments are the routed deployments with a host.
-	Deployments []records.Deployment
-	// Projects are the present projects: slug to whether it has
-	// environments.
-	Projects map[string]bool
+	// Projects are the present projects with their name sources and the
+	// lists in force.
+	Projects []ProjectNames
+	// Given are the names, relative to the zone, that a source ever gave:
+	// the only ones that may be removed.
+	Given map[string]bool
 	// ReachedHead is when the listeners last read to the head of the log;
 	// zero before they ever did.
 	ReachedHead time.Time
@@ -184,26 +187,19 @@ type Snapshot struct {
 // Load reads the projection.
 func (p *Projection) Load(ctx context.Context) (Snapshot, error) {
 	q := p.q()
-	s := Snapshot{Projects: map[string]bool{}}
-	deployments, err := q.ListDeployments(ctx)
+	s := Snapshot{Given: map[string]bool{}}
+	// Before the lists: a name that is given for the first time in between is
+	// then in a list and not here, and never the other way round, which would
+	// delete the record that the bootstrap wrote for it.
+	given, err := q.ListGivenNames(ctx)
 	if err != nil {
 		return s, err
 	}
-	for _, d := range deployments {
-		if !d.Routed || !d.Host.Valid || d.Host.String == "" {
-			continue
-		}
-		s.Deployments = append(s.Deployments, records.Deployment{
-			Environment: d.Environment, Application: d.Application, Host: d.Host.String,
-			Exposure: d.Exposure, PublicName: d.PublicName,
-		})
+	for _, n := range given {
+		s.Given[n] = true
 	}
-	projects, err := q.ListProjects(ctx)
-	if err != nil {
+	if s.Projects, err = p.Sources(ctx); err != nil {
 		return s, err
-	}
-	for _, pr := range projects {
-		s.Projects[pr.Slug] = pr.SupportsEnvironments
 	}
 	head, err := q.ReachedHeadAt(ctx)
 	if err != nil {

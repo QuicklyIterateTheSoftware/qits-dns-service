@@ -1,15 +1,12 @@
-// Package records is the record model (qits-3256 D3): one row per composed
-// name, built from the projection, with the class that decides every answer
-// in the zone and in both views. The composition was ported from qits-edge
-// (HostRecords.publicNames and privateHosts, EnvironmentAuthority,
-// PlatformApps): <host>.[<env>.]<project>.<domain>, `landing` being the
-// project's door itself.
+// Package records is the record model (qits-3256 D3): one row per name, with
+// the class that decides every answer in the zone and in both views. The
+// names come from the name sources that each project's wrapper lists
+// (qits-4994), beside the node and the apex, which are this service's own.
 package records
 
 import (
 	"cmp"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -20,14 +17,13 @@ const (
 	Private = "private"
 )
 
-// The targets: what a name answers (qits-3261: the edges are gone).
+// The targets: what a name answers.
 const (
-	// TargetNode answers the node's public addresses: every public name.
+	// TargetNode answers the node's public addresses.
 	TargetNode = "node"
-	// TargetService answers the service's own VIP in both views: every
-	// private name.
+	// TargetService answers the service's own VIP.
 	TargetService = "service"
-	// TargetAddresses answers the addresses a name source stated.
+	// TargetAddresses answers the addresses the source stated.
 	TargetAddresses = "addresses"
 	// TargetCNAME answers whatever another name answers.
 	TargetCNAME = "cname"
@@ -35,8 +31,8 @@ const (
 
 // Where a name's row comes from.
 const (
-	SourcePlatform   = "platform"
-	SourceDeployment = "deployment"
+	// SourcePlatform is this service's own setting: the node and the apex.
+	SourcePlatform = "platform"
 	// SourceNames is a name source that the project's wrapper lists.
 	SourceNames = "source"
 )
@@ -56,76 +52,7 @@ const NodeLabel = "node"
 // Apex is the zone apex as Hetzner spells it.
 const Apex = "@"
 
-// Landing is the reserved host label that means a project's root, served at
-// its door itself.
-const Landing = "landing"
-
-// PlatformProject is the platform's own project, composed even before the
-// projection knows it, env-less (the edge's HostEnvironments.PLATFORM_PROJECT).
-const PlatformProject = "qits"
-
-// retiredEdges are the retired edges (qits-3261), left out by name. A
-// retirement normally needs no such list: the deployer's retire sends a
-// DeploymentActive with an empty snapshot, which removes the name. The
-// edges' retirement frames could not be confirmed in the log, so their
-// names (qits-edge-private's was edge.qits) are left out here as well.
-var retiredEdges = map[string]bool{"qits-edge": true, "qits-edge-private": true, "qits-edge-overlay": true}
-
-// IsRetiredEdge reports whether application is one of the retired edges.
-func IsRetiredEdge(application string) bool { return retiredEdges[application] }
-
-// platformApps are the platform's own app labels and the application behind
-// each (the edge's PlatformApps): they get their public names from code, on
-// every tier, whether or not a deployment names them.
-var platformApps = map[string]string{"registry": "qits-artifacts", "idp": "qits-idp"}
-
-// PlatformLabels are the platform app labels, sorted.
-func PlatformLabels() []string {
-	out := make([]string, 0, len(platformApps))
-	for l := range platformApps {
-		out = append(out, l)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// Deployment is one routed deployment: the newest DeploymentActive of its
-// (environment, application) with a host and a non-empty endpoint snapshot.
-type Deployment struct {
-	Environment string
-	Application string
-	Host        string
-	// Exposure is public, private or both; "" reads as public.
-	Exposure string
-	// PublicName makes the host a public name whatever the exposure
-	// (qits-public's `public_name: true`).
-	PublicName bool
-}
-
-// Class is the exposure the deployment's host gets: private only for
-// exposure private without public_name; public, both and none are public.
-func (d Deployment) Class() string {
-	if strings.EqualFold(d.Exposure, Private) && !d.PublicName {
-		return Private
-	}
-	return Public
-}
-
-// State is everything a model is built from.
-type State struct {
-	// Domain is the zone, normalised.
-	Domain string
-	// Environments are the served environments; Default is added to them.
-	Environments []string
-	Default      string
-	// Projects is every present project: slug to whether it has
-	// environments.
-	Projects map[string]bool
-	// Deployments are the routed deployments.
-	Deployments []Deployment
-}
-
-// Name is one composed name: a row of GET /dns/api/records.
+// Name is one name: a row of GET /dns/api/records.
 type Name struct {
 	// Name is relative to the zone; "@" for the apex.
 	Name string
@@ -139,8 +66,7 @@ type Name struct {
 	// Alias is <env>-<application>, the service's wire alias; "" for a name
 	// no application stands behind.
 	Alias string
-	// Target is node for every composed public name and service for every
-	// private one; a name from a source can have any target.
+	// Target is one of the targets above.
 	Target string
 	// Addresses are the literals of a TargetAddresses.
 	Addresses []string
@@ -149,15 +75,11 @@ type Name struct {
 	Source string
 }
 
-// Model is every composed name of one state.
+// Model is every name of one state.
 type Model struct {
 	Domain string
 	// Names are sorted by Name.
-	Names []Name
-	// Projects are every project slug the model was composed for.
-	Projects []string
-	// Doors are the project doors: every slug, or none in a seed model.
-	Doors  []string
+	Names  []Name
 	byFQDN map[string]int
 }
 
@@ -175,95 +97,6 @@ func (m *Model) InZone(fqdn string) bool {
 	return fqdn == m.Domain || strings.HasSuffix(fqdn, "."+m.Domain)
 }
 
-// Build composes every name of s: the node, the apex, each project door and
-// environment door, each platform label and each deployment's host, per
-// served environment and project. A private name wins over a public one at
-// the same name. outside, when not nil, is told each composed name that is
-// not inside the zone; it gets no row.
-func Build(s State, outside func(string)) *Model {
-	return build(s, true, s.Deployments, outside)
-}
-
-// Seed is the seed pass's model (qits-2293): the node, the apex and every
-// platform label, composed for the known projects and the platform project
-// (env-less while the projection does not know it). No door, no deployment.
-func Seed(s State, outside func(string)) *Model {
-	projects := map[string]bool{}
-	for k, v := range s.Projects {
-		projects[k] = v
-	}
-	if _, ok := projects[PlatformProject]; !ok {
-		projects[PlatformProject] = false
-	}
-	s.Projects = projects
-	return build(s, false, nil, outside)
-}
-
-func build(s State, doors bool, deployments []Deployment, outside func(string)) *Model {
-	names := map[string]Name{}
-	reported := map[string]bool{}
-	add := func(n Name) {
-		if old, ok := names[n.Name]; ok {
-			// A private name wins over a public one; otherwise the first stays.
-			if !(old.Exposure == Public && n.Exposure == Private) {
-				return
-			}
-		}
-		names[n.Name] = n
-	}
-	add(Name{Name: NodeLabel, Kind: KindNode, Exposure: Public, Target: TargetNode, Source: SourcePlatform})
-	add(Name{Name: Apex, Kind: KindApex, Exposure: Public, Target: TargetNode, Source: SourcePlatform})
-
-	sorted := slices.Clone(deployments)
-	slices.SortFunc(sorted, func(a, b Deployment) int {
-		return cmp.Or(cmp.Compare(a.Environment, b.Environment), cmp.Compare(a.Application, b.Application))
-	})
-	projects := sortedKeys(s.Projects)
-	for _, env := range served(s.Environments, s.Default) {
-		for _, project := range projects {
-			auth, ok := authority(s.Domain, env, s.Default, project, s.Projects[project])
-			if !ok {
-				continue
-			}
-			if doors {
-				add(Name{Name: project, Kind: KindDoor, Exposure: Public, Target: TargetNode, Source: SourcePlatform})
-				add(Name{Name: strings.TrimSuffix(auth, "."+s.Domain), Kind: KindDoor, Exposure: Public, Environment: env, Target: TargetNode, Source: SourcePlatform})
-			}
-			for _, label := range PlatformLabels() {
-				app := platformApps[label]
-				if rel, ok := compose(auth, label, s.Domain, reported, outside); ok {
-					add(Name{Name: rel, Kind: KindHost, Exposure: Public, Environment: env, Application: app,
-						Alias: env + "-" + app, Target: TargetNode, Source: SourcePlatform})
-				}
-			}
-			for _, d := range sorted {
-				if d.Environment != env || d.Host == "" || IsRetiredEdge(d.Application) {
-					continue
-				}
-				emit := func(hostLabel string) {
-					rel, ok := compose(auth, hostLabel, s.Domain, reported, outside)
-					if !ok {
-						return
-					}
-					n := Name{Name: rel, Kind: KindHost, Exposure: d.Class(), Environment: env, Application: d.Application,
-						Alias: env + "-" + d.Application, Target: TargetNode, Source: SourceDeployment}
-					if n.Exposure == Private {
-						n.Target = TargetService
-					}
-					add(n)
-				}
-				emit(d.Host)
-			}
-		}
-	}
-	m := index(s.Domain, names)
-	m.Projects = projects
-	if doors {
-		m.Doors = projects
-	}
-	return m
-}
-
 // index is the model of names, sorted and with each one's absolute name.
 func index(domain string, names map[string]Name) *Model {
 	m := &Model{Domain: domain, byFQDN: map[string]int{}}
@@ -279,58 +112,4 @@ func index(domain string, names map[string]Name) *Model {
 		m.byFQDN[n.FQDN] = i
 	}
 	return m
-}
-
-func served(environments []string, def string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, e := range append(slices.Clone(environments), def) {
-		if e != "" && !seen[e] {
-			seen[e] = true
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
-// authority is the innermost door of project in env, or false where the
-// project is not served there: the env label is there unless the project
-// has no environments, and then its applications live in the default
-// environment only.
-func authority(domain, env, def, project string, tiered bool) (string, bool) {
-	if !tiered && env != def {
-		return "", false
-	}
-	if tiered {
-		return env + "." + project + "." + domain, true
-	}
-	return project + "." + domain, true
-}
-
-// compose puts one host label onto a door; the name relative to the zone,
-// false when it is outside it.
-func compose(authority, host, domain string, reported map[string]bool, outside func(string)) (string, bool) {
-	fqdn := host + "." + authority
-	if host == Landing {
-		fqdn = authority
-	}
-	fqdn = strings.TrimRight(strings.ToLower(strings.TrimSpace(fqdn)), ".")
-	suffix := "." + domain
-	if !strings.HasSuffix(fqdn, suffix) || strings.ContainsAny(strings.TrimSuffix(fqdn, suffix), " /:") {
-		if !reported[fqdn] && outside != nil {
-			reported[fqdn] = true
-			outside(fqdn)
-		}
-		return "", false
-	}
-	return strings.TrimSuffix(fqdn, suffix), true
-}
-
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

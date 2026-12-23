@@ -17,15 +17,14 @@ import (
 // current is the answers' state of a small estate: one public host, three
 // private hosts (two with a known VIP), and qits-public's public name.
 func current(authoritative bool) *Current {
-	m := records.Build(records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev",
-		Projects: map[string]bool{"qits": false},
-		Deployments: []records.Deployment{
-			{Environment: "dev", Application: "qits-landing", Host: "landing"},
-			{Environment: "dev", Application: "qits-ci", Host: "ci", Exposure: "private"},
-			{Environment: "dev", Application: "qits-mirror", Host: "mirror", Exposure: "private"},
-			{Environment: "dev", Application: "qits-docs", Host: "docs", Exposure: "private"},
-			{Environment: "dev", Application: "qits-public", Host: "public", Exposure: "private", PublicName: true},
-		}}, nil)
+	private := func(name, app string) records.SourceName {
+		return records.SourceName{Name: name, Exposure: records.Private, Service: "dev-" + app}
+	}
+	m, _ := records.FromSources("wohlben.eu", "dev", []records.ProjectSources{{Project: "qits", Lists: []records.SourceList{{Names: []records.SourceName{
+		{Name: "@", Exposure: records.Public, CNAME: "node.wohlben.eu"},
+		private("ci", "qits-ci"), private("mirror", "qits-mirror"), private("docs", "qits-docs"),
+		{Name: "public", Exposure: records.Public, CNAME: "node.wohlben.eu"},
+	}}}}})
 	vips := map[string]string{"dev-qits-ci": "10.231.0.3", "dev-qits-mirror": "10.231.0.9"}
 	return &Current{
 		Model: m, Authoritative: authoritative,
@@ -64,7 +63,6 @@ func TestTheAnswersFollowTheRecordModel(t *testing.T) {
 		{"wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
 		{"node.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
 		{"qits.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
-		{"idp.qits.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
 		{"public.qits.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
 		// A private name: the service VIP in both views (qits-3261: no
 		// edge, no tunnel address).

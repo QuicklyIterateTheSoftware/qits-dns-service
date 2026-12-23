@@ -69,8 +69,29 @@
         "name": "retired.qits",
         "type": "A"
       }
-    ]
+    ],
+    "kept": []
   },
   "at": "2026-01-01T00:00:00Z",
-  "names": null
+  "names": {
+    "projects": [
+      {
+        "project": "qits",
+        "known": true,
+        "sources": [
+          {
+            "application": "qits-deployments-goservice",
+            "path": "/deployments/api/names",
+            "listed": true,
+            "names": 6,
+            "readAt": "2026-01-01T00:00:00Z",
+            "triedAt": "2026-01-01T00:00:00Z",
+            "error": null
+          }
+        ]
+      }
+    ],
+    "refused": [],
+    "clashes": []
+  }
 }

@@ -140,6 +140,9 @@ func (r *Reader) Pass(ctx context.Context) bool {
 	slots := make(chan struct{}, parallel)
 	for _, p := range sources {
 		for _, s := range p.Sources {
+			if s.Held {
+				continue
+			}
 			wg.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
@@ -152,6 +155,9 @@ func (r *Reader) Pass(ctx context.Context) bool {
 		}
 	}
 	wg.Wait()
+	if err := r.Projection.Forget(ctx); err != nil && ctx.Err() == nil {
+		r.Log.Warn("the lists of former name sources could not be dropped", "error", err)
+	}
 	return ok
 }
 

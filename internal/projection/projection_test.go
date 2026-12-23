@@ -3,16 +3,12 @@ package projection_test
 import (
 	"context"
 	"encoding/json"
-	"net/netip"
 	"os"
 	"slices"
 	"testing"
 
-	"github.com/miekg/dns"
-
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
-	"qits.wohlben.eu/qits-dns-service/internal/responder"
 	"qits.wohlben.eu/qits-dns-service/internal/testkit"
 	"qits.wohlben.eu/qits-eventstream-golib"
 )
@@ -80,16 +76,15 @@ func TestAReplayYieldsTheHostSetOfThePublicRouteTable(t *testing.T) {
 	fs := frames(t)
 	replay(t, p, fs)
 	replay(t, p, fs)
+	var got []host
+	for _, d := range deployments(t, p) {
+		if d.Application != "qits-edge-private" {
+			got = append(got, d)
+		}
+	}
 	snap, err := p.Load(context.Background())
 	if err != nil {
 		t.Fatal(err)
-	}
-	var got []host
-	for _, d := range snap.Deployments {
-		if records.IsRetiredEdge(d.Application) {
-			continue
-		}
-		got = append(got, host{d.Environment, d.Application, d.Class(), d.Host})
 	}
 	cmp := func(a, b host) int {
 		if a.Application < b.Application {
@@ -105,7 +100,7 @@ func TestAReplayYieldsTheHostSetOfThePublicRouteTable(t *testing.T) {
 	if !slices.Equal(want, got) {
 		t.Fatalf("the replay's hosts differ from the route table's\nwant %v\n got %v", want, got)
 	}
-	if !maps(snap.Projects, map[string]bool{"qits": false}) {
+	if len(snap.Projects) != 1 || snap.Projects[0].Project != "qits" {
 		t.Fatalf("projects %v", snap.Projects)
 	}
 	if !snap.ReachedHead.IsZero() {
@@ -124,90 +119,60 @@ func TestAnUnusableFrameIsSettledNotThrown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.Deployments) != 0 || len(snap.Projects) != 0 {
+	if len(deployments(t, p)) != 0 || len(snap.Projects) != 0 {
 		t.Fatalf("%+v", snap)
 	}
 }
 
-func maps(a, b map[string]bool) bool {
-	if len(a) != len(b) {
-		return false
+// deployments are the rows that the version before the name sources serves
+// names from: no name comes from them here, but going back to that version
+// needs them kept.
+func deployments(t *testing.T, p *projection.Projection) []host {
+	t.Helper()
+	rows, err := p.DB.Query(context.Background(), `select environment, application,
+		case when exposure = 'private' and not public_name then 'private' else 'public' end, host
+		from dns_deployment where routed and host is not null`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for k, v := range a {
-		if bv, ok := b[k]; !ok || bv != v {
-			return false
+	defer rows.Close()
+	var out []host
+	for rows.Next() {
+		var h host
+		if err := rows.Scan(&h.Environment, &h.Application, &h.Exposure, &h.Host); err != nil {
+			t.Fatal(err)
 		}
+		out = append(out, h)
 	}
-	return true
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
-// qits-3523: an isolated qits-public declares public_name and no route, so
-// its DeploymentActive has no endpoint. Its host keeps its name in the
-// public zone and answers the node in both views; another deployment with
-// no endpoint still gets no name.
-func TestAPublicNameWithNoEndpointKeepsItsName(t *testing.T) {
-	p := &projection.Projection{DB: testkit.Database(t), Log: testkit.Logger()}
-	replay(t, p, []eventstream.Frame{
-		{ID: "1", Name: "DeploymentActive", Payload: `{"applicationName":"qits-public","environmentName":"dev","browserHost":"public","exposure":"isolated","publicName":true,"finishedAt":"2026-12-08T00:00:00Z","endpoints":[]}`},
-		{ID: "2", Name: "DeploymentActive", Payload: `{"applicationName":"qits-quiet","environmentName":"dev","browserHost":"quiet","exposure":"private","finishedAt":"2026-12-08T00:00:00Z","endpoints":[]}`},
-	})
+// A deployment gives no name, but every one says that the sources are worth
+// reading again; an older frame says nothing new.
+func TestADeploymentIsATriggerOnly(t *testing.T) {
+	pokes := 0
+	p := &projection.Projection{DB: testkit.Database(t), Log: testkit.Logger(), Changed: func() { pokes++ }}
+	fs := []eventstream.Frame{
+		{ID: "1", Name: "ProjectCreated", Payload: `{"projectId":"p","slug":"qits","names":[]}`},
+		{ID: "3", Name: "DeploymentActive", Payload: `{"applicationName":"qits-ci","environmentName":"dev","browserHost":"ci","finishedAt":"2026-12-08T00:00:00Z","endpoints":[{"path":"/"}]}`},
+	}
+	replay(t, p, fs)
+	if pokes != 3 { // the project, its sources, the deployment
+		t.Fatal(pokes)
+	}
+	replay(t, p, []eventstream.Frame{{ID: "2", Name: "DeploymentActive", Payload: `{"applicationName":"qits-ci","environmentName":"dev","finishedAt":"2026-12-07T00:00:00Z"}`}})
+	if pokes != 3 {
+		t.Fatal(pokes)
+	}
 	snap, err := p.Load(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.Deployments) != 1 || snap.Deployments[0].Application != "qits-public" || snap.Deployments[0].Class() != records.Public {
-		t.Fatalf("%+v", snap.Deployments)
-	}
-	m := records.Build(records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev",
-		Projects: map[string]bool{"qits": false}, Deployments: snap.Deployments}, nil)
-	n, ok := m.Lookup("public.qits.wohlben.eu")
-	if !ok || n.Exposure != records.Public {
-		t.Fatalf("public.qits: %+v %v", n, ok)
-	}
-	if _, ok := m.Lookup("quiet.qits.wohlben.eu"); ok {
-		t.Fatal("a deployment with no endpoint and no public name got a name")
-	}
-	c := &responder.Current{Model: m, Authoritative: true,
-		Node: []netip.Addr{netip.MustParseAddr("46.224.171.33")},
-		VIP:  func(string) (string, bool) { return "", false }}
-	for _, view := range []responder.View{responder.Overlay, responder.Tunnel} {
-		ans := c.Ask(view, "public.qits.wohlben.eu.", dns.TypeA)
-		if ans.Rcode != dns.RcodeSuccess || len(ans.A) != 1 || ans.A[0].String() != "46.224.171.33" {
-			t.Errorf("%s view: %+v", view, ans)
-		}
-	}
-}
-
-// A retirement (qits deployments retire) needs no step here: the deployer
-// sends a DeploymentActive with an empty snapshot (no browserHost, no
-// version, no endpoints), newer than the last one, and the name goes. The
-// two frames are qits-artifacts' last deployment and its retirement, as the
-// deployer sent them on 2026-12-10.
-func TestARetirementRemovesTheName(t *testing.T) {
-	p := &projection.Projection{DB: testkit.Database(t), Log: testkit.Logger()}
-	replay(t, p, []eventstream.Frame{
-		{ID: "01a260cd-66bf-751d-a1d6-4b5f488338de", Name: "DeploymentActive", Payload: `{"apiDocsPath":"/artifacts/q/swagger-ui","applicationName":"qits-artifacts","browserHost":"registry-java","commitSha":"0b7d1d16580b74372b99b1ee01f6108d44576eea","containerName":"dev-qits-artifacts","deploymentId":"01a260cc-43fb-74b8-8bc9-74b51eef91ae","endpoints":[{"path":"/artifacts","upstreamHost":"dev-qits-artifacts","upstreamPort":8080},{"path":"/v2","upstreamHost":"dev-qits-artifacts","upstreamPort":8080}],"environmentId":"5a0a10fc-f971-4497-9e05-35a9893ee994","environmentName":"dev","exposure":"private","finishedAt":"2026-12-10T16:33:23.644289376Z","ingress":"direct","navigation":[],"projectId":"qits","version":"2026.1210.161942"}`},
-	})
-	build := func() *records.Model {
-		snap, err := p.Load(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return records.Build(records.State{Domain: "wohlben.eu", Environments: []string{"dev"}, Default: "dev",
-			Projects: map[string]bool{"qits": false}, Deployments: snap.Deployments}, nil)
-	}
-	if _, ok := build().Lookup("registry-java.qits.wohlben.eu"); !ok {
-		t.Fatal("the deployed application has no name")
-	}
-	retire := eventstream.Frame{ID: "01a260ce-8840-728d-b126-0ff1c7ea6674", Name: "DeploymentActive", Payload: `{"applicationName":"qits-artifacts","deploymentId":"01a260cc-43fb-74b8-8bc9-74b51eef91ae","endpoints":[],"environmentId":"5a0a10fc-f971-4497-9e05-35a9893ee994","environmentName":"dev","exposure":"private","finishedAt":"2026-12-10T16:34:37.428584361Z","navigation":[],"projectId":"qits"}`}
-	replay(t, p, []eventstream.Frame{retire})
-	if n, ok := build().Lookup("registry-java.qits.wohlben.eu"); ok {
-		t.Fatalf("the retired application keeps its name: %+v", n)
-	}
-	// A replay of the older frame after the retirement brings nothing back.
-	replay(t, p, []eventstream.Frame{{ID: "01a260cd-66bf-751d-a1d6-4b5f488338de", Name: "DeploymentActive", Payload: `{"applicationName":"qits-artifacts","browserHost":"registry-java","environmentName":"dev","exposure":"private","finishedAt":"2026-12-10T16:33:23.644289376Z","endpoints":[{"path":"/v2"}]}`}})
-	if _, ok := build().Lookup("registry-java.qits.wohlben.eu"); ok {
-		t.Fatal("an older frame brought the retired name back")
+	if m, _ := records.FromSources("wohlben.eu", "dev", projection.Lists(snap.Projects)); len(m.Names) != 2 {
+		t.Fatalf("%+v", m.Names)
 	}
 }
 

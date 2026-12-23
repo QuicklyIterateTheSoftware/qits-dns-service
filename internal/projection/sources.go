@@ -79,6 +79,9 @@ type ProjectNames struct {
 // SourceState is one source and what is stored of it.
 type SourceState struct {
 	Source
+	// Held is a source that the wrapper no longer states, whose names stay
+	// while one that it states has given no list yet.
+	Held bool
 	// Names is the last valid list; nil before the first.
 	Names []records.SourceName
 	// ReadAt is when that list was asked for, TriedAt when the source was
@@ -89,6 +92,9 @@ type SourceState struct {
 }
 
 // Sources are the present projects' name sources, in the wrapper's order.
+// While one of a project's sources has given no list yet, or its sources are
+// not known, the sources that it had before follow: a wrapper that replaces
+// one source with another takes no name away until the other has answered.
 func (p *Projection) Sources(ctx context.Context) ([]ProjectNames, error) {
 	rows, err := p.q().ListProjectSources(ctx)
 	if err != nil {
@@ -98,9 +104,18 @@ func (p *Projection) Sources(ctx context.Context) ([]ProjectNames, error) {
 	if err != nil {
 		return nil, err
 	}
-	stored := map[string]store.DnsSourceList{}
+	type key struct{ project, application, path string }
+	stored := map[key]store.DnsSourceList{}
 	for _, l := range lists {
-		stored[l.Project+" "+l.Application+" "+l.Path] = l
+		stored[key{l.Project, l.Application, l.Path}] = l
+	}
+	read := func(l store.DnsSourceList) (SourceState, error) {
+		state := SourceState{Source: Source{Application: l.Application, Path: l.Path}, TriedAt: l.TriedAt.Time, Error: l.Error}
+		if l.Names == nil {
+			return state, nil
+		}
+		state.ReadAt = l.AskedAt.Time
+		return state, json.Unmarshal(l.Names, &state.Names)
 	}
 	var out []ProjectNames
 	for _, r := range rows {
@@ -111,17 +126,26 @@ func (p *Projection) Sources(ctx context.Context) ([]ProjectNames, error) {
 				return nil, err
 			}
 		}
+		settled := pn.Known
 		for _, s := range sources {
 			state := SourceState{Source: s}
-			if l, ok := stored[r.Slug+" "+s.Application+" "+s.Path]; ok {
-				state.TriedAt, state.Error = l.TriedAt.Time, l.Error
-				if l.Names != nil {
-					state.ReadAt = l.AskedAt.Time
-					if err := json.Unmarshal(l.Names, &state.Names); err != nil {
-						return nil, err
-					}
+			if l, ok := stored[key{r.Slug, s.Application, s.Path}]; ok {
+				if state, err = read(l); err != nil {
+					return nil, err
 				}
 			}
+			settled = settled && state.Names != nil
+			pn.Sources = append(pn.Sources, state)
+		}
+		for _, l := range lists {
+			if settled || l.Project != r.Slug || l.Names == nil || slices.Contains(sources, Source{Application: l.Application, Path: l.Path}) {
+				continue
+			}
+			state, err := read(l)
+			if err != nil {
+				return nil, err
+			}
+			state.Held = true
 			pn.Sources = append(pn.Sources, state)
 		}
 		out = append(out, pn)
@@ -135,11 +159,23 @@ func Lists(projects []ProjectNames) []records.ProjectSources {
 	for _, p := range projects {
 		ps := records.ProjectSources{Project: p.Project}
 		for _, s := range p.Sources {
-			ps.Lists = append(ps.Lists, records.SourceList{Application: s.Application, Path: s.Path, Names: s.Names})
+			ps.Lists = append(ps.Lists, records.SourceList{Application: s.Application, Path: s.Path, Names: s.Names, Held: s.Held})
 		}
 		out = append(out, ps)
 	}
 	return out
+}
+
+// Forget drops the lists that no name comes from any more: those of a project
+// that is gone, and those of a source the wrapper no longer states once every
+// one it states has given a list. A source that is stated again later starts
+// anew.
+func (p *Projection) Forget(ctx context.Context) error {
+	n, err := p.q().DeleteUnusedSourceLists(ctx)
+	if err == nil {
+		p.changed(n)
+	}
+	return err
 }
 
 // Attempt is what asking one source came to.

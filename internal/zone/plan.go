@@ -25,15 +25,12 @@ type Plan struct {
 	// Others are the CNAMEs a name source gave to another name than the node.
 	Others []Want
 	Apex   []Want
-	// Reserved are names that are neither written nor deleted: node while a
-	// project claims it, and a private name whose service VIP is not known.
+	// Reserved are names that are neither written nor deleted: what they
+	// answer is not known now.
 	Reserved map[string]bool
-	// PublicActive is false without a node address: no public record is
-	// written or deleted.
+	// PublicActive is false without a node address: no record that leads to
+	// the node is written, and no public one deleted.
 	PublicActive bool
-	// PrivateActive is false without VIPs (the seed pass): no private
-	// record is written or deleted.
-	PrivateActive bool
 }
 
 // Wants are every want, in write order.
@@ -58,64 +55,46 @@ type Inputs struct {
 	// Node are the parsed node addresses (NodeAddresses); empty, the public
 	// half is inactive.
 	Node []string
-	// VIP is a wire alias's service VIP, false while unknown: what a private
-	// name is written with. nil (the seed pass): the private half is
-	// inactive.
+	// VIP is a wire alias's service VIP, false while unknown.
 	VIP func(alias string) (string, bool)
 	// Host are the addresses of a CNAME's target outside the model.
 	Host func(name string) ([]netip.Addr, bool)
 }
 
 // MakePlan is the whole desired state of model: the node and the apex with
-// the node's addresses, one CNAME to node.<domain>. per public name, and one
-// A per private name with its service VIP; a private name whose VIP is not
-// known is reserved. A project with the slug node makes its door a CNAME to itself,
-// so then no node record and no CNAME at node is written.
+// the node's addresses, a CNAME to node.<domain>. per name that leads to the
+// node, an A per service with its VIP, the addresses and the CNAMEs the name
+// sources state. A name whose answer is not known now is reserved.
 func MakePlan(model *records.Model, in Inputs) Plan {
-	publicActive := len(in.Node) > 0
-	privateActive := in.VIP != nil
-	reserveNode := publicActive && slices.Contains(model.Projects, records.NodeLabel)
-	p := Plan{Reserved: map[string]bool{}, PublicActive: publicActive, PrivateActive: privateActive}
-	if reserveNode {
-		p.Reserved[records.NodeLabel] = true
-	}
-	if publicActive {
-		if !reserveNode {
-			p.Node = addressWants(records.NodeLabel, in.Node, Public)
-		}
+	p := Plan{Reserved: map[string]bool{}, PublicActive: len(in.Node) > 0}
+	if p.PublicActive {
+		p.Node = addressWants(records.NodeLabel, in.Node, Public)
 		p.Apex = addressWants(records.Apex, in.Node, Public)
 	}
-	target := records.NodeLabel + "." + model.Domain + "."
+	lookups := records.Lookups{VIP: in.VIP, Host: in.Host}
+	for _, a := range in.Node {
+		if ip, err := netip.ParseAddr(a); err == nil {
+			lookups.Node = append(lookups.Node, ip)
+		}
+	}
 	for _, n := range model.Names {
-		switch {
-		case n.Kind == records.KindNode || n.Kind == records.KindApex:
-		case n.Target == records.TargetAddresses:
+		if n.Kind == records.KindNode || n.Kind == records.KindApex {
+			continue
+		}
+		addresses, _, err := model.Resolve(n, lookups)
+		if err != nil {
+			p.Reserved[n.Name] = true
+			continue
+		}
+		switch n.Target {
+		case records.TargetAddresses:
 			p.Privates = append(p.Privates, addressWants(n.Name, n.Addresses, n.Exposure)...)
-		case n.Target == records.TargetCNAME:
-			// One in a loop, or whose target has no address now, stays as it is.
-			var node []netip.Addr
-			for _, a := range in.Node {
-				if ip, err := netip.ParseAddr(a); err == nil {
-					node = append(node, ip)
-				}
-			}
-			if _, _, err := model.Resolve(n, records.Lookups{Node: node, VIP: in.VIP, Host: in.Host}); err != nil {
-				p.Reserved[n.Name] = true
-				continue
-			}
+		case records.TargetService:
+			p.Privates = append(p.Privates, Want{n.Name, "A", []string{addresses[0].String()}, n.Exposure})
+		case records.TargetCNAME:
 			p.Others = append(p.Others, Want{n.Name, "CNAME", []string{n.CNAME + "."}, n.Exposure})
-		case n.Target == records.TargetService:
-			if !privateActive {
-				continue
-			}
-			vip, ok := in.VIP(n.Alias)
-			if !ok {
-				p.Reserved[n.Name] = true
-				continue
-			}
-			p.Privates = append(p.Privates, Want{n.Name, "A", []string{vip}, n.Exposure})
-		case publicActive && !(reserveNode && n.Name == records.NodeLabel):
-			p.CNAMEs = append(p.CNAMEs, Want{n.Name, "CNAME", []string{target}, n.Exposure})
+		default:
+			p.CNAMEs = append(p.CNAMEs, Want{n.Name, "CNAME", []string{records.NodeLabel + "." + model.Domain + "."}, n.Exposure})
 		}
 	}
 	return p

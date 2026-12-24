@@ -9,7 +9,7 @@ import (
 )
 
 func svc(name, service string) SourceName {
-	return SourceName{Name: name, Exposure: apigen.ExposurePrivate, Service: service}
+	return SourceName{Name: name, Exposure: apigen.ExposurePrivate.String(), Service: service}
 }
 
 func from(p ...ProjectSources) (*Model, Findings) { return FromSources("wohlben.eu", "dev", p) }
@@ -23,8 +23,8 @@ func TestASourceNamesOnlyThingsUnderItsProject(t *testing.T) {
 		svc("@", "dev-landing"), svc("api.dev", "dev-api"), svc("qits", "dev-q"),
 		svc("idp.qits.wohlben.eu", "dev-evil"), svc("wohlben.eu", "dev-evil"), svc("idp.qits.", "dev-evil"),
 		svc("_acme-challenge", "dev-evil"), svc("*", "dev-evil"), svc("a-", "dev-evil"),
-		SourceName{Name: "me", Exposure: apigen.ExposurePrivate, Addresses: []string{"127.0.0.1"}},
-		SourceName{Name: "any", Exposure: apigen.ExposurePrivate, Addresses: []string{"10.0.0.1", "0.0.0.0"}})}},
+		SourceName{Name: "me", Exposure: apigen.ExposurePrivate.String(), Addresses: []string{"127.0.0.1"}},
+		SourceName{Name: "any", Exposure: apigen.ExposurePrivate.String(), Addresses: []string{"10.0.0.1", "0.0.0.0"}})}},
 		ProjectSources{"node", []SourceList{source("s", svc("@", "dev-evil"), svc("x", "dev-x"))}})
 	var got []string
 	for _, n := range m.Names {
@@ -67,7 +67,7 @@ func TestTheSourceListedFirstWins(t *testing.T) {
 
 func TestACNAMEIsFollowedToAddresses(t *testing.T) {
 	cname := func(name, to string) SourceName {
-		return SourceName{Name: name, Exposure: apigen.ExposurePublic, CNAME: to}
+		return SourceName{Name: name, Exposure: apigen.ExposurePublic.String(), CNAME: to}
 	}
 	long := []SourceName{}
 	for c := 'a'; c < 'l'; c++ {

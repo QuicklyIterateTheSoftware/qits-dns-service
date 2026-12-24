@@ -76,7 +76,7 @@ func Parse(body []byte, project string) ([]records.SourceName, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the exposure of %s is %q", short(n.Name), short(n.Exposure))
 		}
-		s := records.SourceName{Name: n.Name, Exposure: exposure}
+		s := records.SourceName{Name: n.Name, Exposure: exposure.String()}
 		if err := target(&s, n.Target); err != nil {
 			return nil, fmt.Errorf("the target of %s: %w", short(n.Name), err)
 		}

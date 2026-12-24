@@ -26,10 +26,10 @@ func TestAListIsReadAsTheFormatHasIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []records.SourceName{
-		{Name: "@", Exposure: apigen.ExposurePrivate, Service: "dev-acme-landing"},
-		{Name: "api.dev", Exposure: apigen.ExposurePrivate, Service: "dev-acme-api"},
-		{Name: "node1", Exposure: apigen.ExposurePrivate, Addresses: []string{"100.96.0.4", "fd00::4"}},
-		{Name: "www", Exposure: apigen.ExposurePublic, CNAME: "node.example.org"},
+		{Name: "@", Exposure: apigen.ExposurePrivate.String(), Service: "dev-acme-landing"},
+		{Name: "api.dev", Exposure: apigen.ExposurePrivate.String(), Service: "dev-acme-api"},
+		{Name: "node1", Exposure: apigen.ExposurePrivate.String(), Addresses: []string{"100.96.0.4", "fd00::4"}},
+		{Name: "www", Exposure: apigen.ExposurePublic.String(), CNAME: "node.example.org"},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("%+v", got)

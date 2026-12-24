@@ -37,12 +37,12 @@ func (s *states) estate() {
 	ctx := context.Background()
 	s.project(`[{"application":"qits-deployments-goservice","path":"` + deployerPath + `"}]`)
 	s.attempt("qits-deployments-goservice", deployerPath, []records.SourceName{
-		{Name: "@", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
-		{Name: "ci", Exposure: apigen.ExposurePrivate, Service: "dev-qits-ci"},
-		{Name: "mirror", Exposure: apigen.ExposurePrivate, Service: "dev-qits-mirror"},
-		{Name: "public", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
-		{Name: "idp", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
-		{Name: "registry", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
+		{Name: "@", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
+		{Name: "ci", Exposure: apigen.ExposurePrivate.String(), Service: "dev-qits-ci"},
+		{Name: "mirror", Exposure: apigen.ExposurePrivate.String(), Service: "dev-qits-mirror"},
+		{Name: "public", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
+		{Name: "idp", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
+		{Name: "registry", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
 	}, nil, "qits", "ci.qits", "idp.qits", "mirror.qits", "public.qits", "registry.qits", "retired.qits")
 	s.env.VIPs["dev-qits-ci"] = "10.231.0.3"
 	s.env.VIPs["dev-qits-mirror"] = "10.231.0.9"
@@ -58,11 +58,11 @@ func (s *states) estate() {
 // holds a record of the bootstrap that no source ever gave.
 func (s *states) findings() {
 	s.project(`[{"application":"qits-deployments-goservice","path":"` + deployerPath + `"},{"application":"qits-nodes","path":"/nodes/api/names"}]`)
-	s.attempt("qits-deployments-goservice", deployerPath, []records.SourceName{{Name: "ci", Exposure: apigen.ExposurePrivate, Service: "dev-qits-ci"}}, nil, "ci.qits")
+	s.attempt("qits-deployments-goservice", deployerPath, []records.SourceName{{Name: "ci", Exposure: apigen.ExposurePrivate.String(), Service: "dev-qits-ci"}}, nil, "ci.qits")
 	s.attempt("qits-nodes", "/nodes/api/names", []records.SourceName{
-		{Name: "ci", Exposure: apigen.ExposurePrivate, Addresses: []string{"10.0.0.1"}},
-		{Name: "box", Exposure: apigen.ExposurePrivate, Addresses: []string{"10.0.0.2"}},
-		{Name: "_acme-challenge", Exposure: apigen.ExposurePublic, CNAME: "elsewhere.example.org"},
+		{Name: "ci", Exposure: apigen.ExposurePrivate.String(), Addresses: []string{"10.0.0.1"}},
+		{Name: "box", Exposure: apigen.ExposurePrivate.String(), Addresses: []string{"10.0.0.2"}},
+		{Name: "_acme-challenge", Exposure: apigen.ExposurePublic.String(), CNAME: "elsewhere.example.org"},
 	}, nil, "ci.qits", "box.qits")
 	s.attempt("qits-nodes", "/nodes/api/names", nil, errors.New("HTTP 503 unavailable"))
 	s.env.VIPs["dev-qits-ci"] = "10.231.0.3"

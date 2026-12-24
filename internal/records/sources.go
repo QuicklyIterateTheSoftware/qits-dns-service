@@ -12,11 +12,12 @@ import (
 // project's own domain, which is "@". Exactly one of Addresses, Service and
 // CNAME is set.
 type SourceName struct {
-	Name      string          `json:"name"`
-	Exposure  apigen.Exposure `json:"exposure"`
-	Addresses []string        `json:"addresses,omitempty"`
-	Service   string          `json:"service,omitempty"`
-	CNAME     string          `json:"cname,omitempty"`
+	Name string `json:"name"`
+	// Exposure is a text here: a list in the database must load whatever it says.
+	Exposure  string   `json:"exposure"`
+	Addresses []string `json:"addresses,omitempty"`
+	Service   string   `json:"service,omitempty"`
+	CNAME     string   `json:"cname,omitempty"`
 }
 
 // SourceList is the last valid list of one source.
@@ -116,7 +117,8 @@ func FromSources(domain, environment string, projects []ProjectSources) (*Model,
 					continue
 				}
 				owner[rel] = l.Application
-				n := Name{Name: rel, Kind: KindHost, Exposure: s.Exposure, Source: apigen.RecordSourceSource}
+				exposure, _ := apigen.ParseExposure(s.Exposure) // names.Parse has refused any other word
+				n := Name{Name: rel, Kind: KindHost, Exposure: exposure, Source: apigen.RecordSourceSource}
 				if s.Name == Apex {
 					n.Kind = KindDoor
 				}

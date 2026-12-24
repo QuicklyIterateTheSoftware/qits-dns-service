@@ -19,12 +19,12 @@ import (
 // private hosts (two with a known VIP), and qits-public's public name.
 func current(authoritative bool) *Current {
 	private := func(name, app string) records.SourceName {
-		return records.SourceName{Name: name, Exposure: apigen.ExposurePrivate, Service: "dev-" + app}
+		return records.SourceName{Name: name, Exposure: apigen.ExposurePrivate.String(), Service: "dev-" + app}
 	}
 	m, _ := records.FromSources("wohlben.eu", "dev", []records.ProjectSources{{Project: "qits", Lists: []records.SourceList{{Names: []records.SourceName{
-		{Name: "@", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
+		{Name: "@", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
 		private("ci", "qits-ci"), private("mirror", "qits-mirror"), private("docs", "qits-docs"),
-		{Name: "public", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
+		{Name: "public", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
 	}}}}})
 	vips := map[string]string{"dev-qits-ci": "10.231.0.3", "dev-qits-mirror": "10.231.0.9"}
 	return &Current{
@@ -206,7 +206,7 @@ func TestAnUpstreamThatDoesNotAnswerIsSERVFAIL(t *testing.T) {
 // answer addresses; AAAA answers the IPv6 addresses a source stated.
 func TestTheTargetsOfANameSourceAreAnsweredWithAddresses(t *testing.T) {
 	give := func(n string, s records.SourceName) records.SourceName {
-		s.Name, s.Exposure = n, apigen.ExposurePrivate
+		s.Name, s.Exposure = n, apigen.ExposurePrivate.String()
 		return s
 	}
 	m, _ := records.FromSources("wohlben.eu", "dev", []records.ProjectSources{{Project: "acme", Lists: []records.SourceList{{Names: []records.SourceName{

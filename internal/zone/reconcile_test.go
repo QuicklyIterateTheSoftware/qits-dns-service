@@ -150,14 +150,14 @@ func newEstate() *estate {
 
 // withdraw is a private service of the qits project.
 func (e *estate) withdraw(app, host string) *estate {
-	e.names = append(e.names, records.SourceName{Name: host, Exposure: apigen.ExposurePrivate, Service: "dev-" + app})
+	e.names = append(e.names, records.SourceName{Name: host, Exposure: apigen.ExposurePrivate.String(), Service: "dev-" + app})
 	return e
 }
 
 // serve is a public name of the qits project per host.
 func (e *estate) serve(hosts ...string) *estate {
 	for _, h := range hosts {
-		e.names = append(e.names, records.SourceName{Name: h, Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"})
+		e.names = append(e.names, records.SourceName{Name: h, Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"})
 	}
 	return e
 }
@@ -166,7 +166,7 @@ func (e *estate) model() *records.Model {
 	var all []records.ProjectSources
 	for _, p := range e.projects {
 		all = append(all, records.ProjectSources{Project: p, Lists: []records.SourceList{{Application: "door",
-			Names: []records.SourceName{{Name: "@", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"}}}}})
+			Names: []records.SourceName{{Name: "@", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"}}}}})
 	}
 	all = append(all, records.ProjectSources{Project: "qits", Lists: []records.SourceList{{Application: "deployer", Names: e.names}}})
 	m, _ := records.FromSources("wohlben.eu", "dev", all)
@@ -726,7 +726,7 @@ func TestOnlyANameThatASourceGaveIsRemoved(t *testing.T) {
 // its record has.
 func TestANameThatLeadsToTheNodeWaitsForItsAddress(t *testing.T) {
 	h := newHarness()
-	h.estate.names = []records.SourceName{{Name: "vpn", Exposure: apigen.ExposurePrivate, CNAME: "node.wohlben.eu"}}
+	h.estate.names = []records.SourceName{{Name: "vpn", Exposure: apigen.ExposurePrivate.String(), CNAME: "node.wohlben.eu"}}
 	h.zone.put("vpn.qits", "CNAME", 60, apigen.ExposurePrivate, target)
 	h.pass(t)
 	equal(t, nil, h.zone.writes)
@@ -734,7 +734,7 @@ func TestANameThatLeadsToTheNodeWaitsForItsAddress(t *testing.T) {
 
 func TestThePlanOfTheTargetsASourceStates(t *testing.T) {
 	name := func(n string, exposure apigen.Exposure) records.SourceName {
-		return records.SourceName{Name: n, Exposure: exposure}
+		return records.SourceName{Name: n, Exposure: exposure.String()}
 	}
 	both, out, gone, loop, public := name("both", apigen.ExposurePrivate), name("out", apigen.ExposurePublic), name("gone", apigen.ExposurePublic), name("loop", apigen.ExposurePrivate), name("public", apigen.ExposurePublic)
 	both.Addresses, out.CNAME, gone.CNAME, loop.CNAME, public.CNAME = []string{"10.0.0.1", "fd00::1"}, "www.example.org", "gone.example.org", "loop.acme.wohlben.eu", "node.wohlben.eu"

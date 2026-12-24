@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 )
 
@@ -71,10 +72,11 @@ func Parse(body []byte, project string) ([]records.SourceName, error) {
 			return nil, fmt.Errorf("%s is listed twice", short(n.Name))
 		}
 		seen[n.Name] = true
-		if n.Exposure != records.Public && n.Exposure != records.Private {
+		exposure, err := apigen.ParseExposure(n.Exposure)
+		if err != nil {
 			return nil, fmt.Errorf("the exposure of %s is %q", short(n.Name), short(n.Exposure))
 		}
-		s := records.SourceName{Name: n.Name, Exposure: n.Exposure}
+		s := records.SourceName{Name: n.Name, Exposure: exposure}
 		if err := target(&s, n.Target); err != nil {
 			return nil, fmt.Errorf("the target of %s: %w", short(n.Name), err)
 		}

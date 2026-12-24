@@ -7,19 +7,15 @@ package zone
 import (
 	"context"
 	"slices"
+
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 )
 
 // OwnerLabel is the ownership label's key. Every RRSet this service creates
-// carries it with Public or Private; nothing here writes or deletes an RRSet
+// carries it with an apigen.Exposure; nothing here writes or deletes an RRSet
 // without it, so records a person made, and every TXT record, are never
 // touched.
 const OwnerLabel = "qits-exposure"
-
-// The ownership label's values.
-const (
-	Public  = "public"
-	Private = "private"
-)
 
 // TTL is what every owned RRSet carries: short, so a moved address is picked
 // up quickly. Hetzner's floor.
@@ -42,16 +38,14 @@ type RRSet struct {
 // Owned reports whether the RRSet carries the ownership label with either
 // value: the one test for ours.
 func (r RRSet) Owned() bool {
-	v := r.Labels[OwnerLabel]
-	return v == Public || v == Private
+	return !r.Exposure().IsZero()
 }
 
-// Exposure is the ownership label's value, "" on an RRSet that is not ours.
-func (r RRSet) Exposure() string {
-	if r.Owned() {
-		return r.Labels[OwnerLabel]
-	}
-	return ""
+// Exposure is the ownership label's value, the zero Exposure on an RRSet that
+// is not ours.
+func (r RRSet) Exposure() apigen.Exposure {
+	exposure, _ := apigen.ParseExposure(r.Labels[OwnerLabel])
+	return exposure
 }
 
 // Records are the zone's address RRSets.
@@ -62,7 +56,7 @@ type Records interface {
 	// Get returns the one RRSet of typ at name, nil when there is none.
 	Get(ctx context.Context, name, typ string) (*RRSet, error)
 	// Create creates name/typ with values, TTL and OwnerLabel=exposure.
-	Create(ctx context.Context, name, typ string, values []string, exposure string) error
+	Create(ctx context.Context, name, typ string, values []string, exposure apigen.Exposure) error
 	// SetRecords replaces the records of name/typ.
 	SetRecords(ctx context.Context, name, typ string, values []string) error
 	// ChangeTTL sets name/typ's TTL to TTL.

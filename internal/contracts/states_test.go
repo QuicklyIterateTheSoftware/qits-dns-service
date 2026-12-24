@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 	"qits.wohlben.eu/qits-dns-service/internal/testkit"
@@ -36,18 +37,18 @@ func (s *states) estate() {
 	ctx := context.Background()
 	s.project(`[{"application":"qits-deployments-goservice","path":"` + deployerPath + `"}]`)
 	s.attempt("qits-deployments-goservice", deployerPath, []records.SourceName{
-		{Name: "@", Exposure: "public", CNAME: "node.wohlben.eu"},
-		{Name: "ci", Exposure: "private", Service: "dev-qits-ci"},
-		{Name: "mirror", Exposure: "private", Service: "dev-qits-mirror"},
-		{Name: "public", Exposure: "public", CNAME: "node.wohlben.eu"},
-		{Name: "idp", Exposure: "public", CNAME: "node.wohlben.eu"},
-		{Name: "registry", Exposure: "public", CNAME: "node.wohlben.eu"},
+		{Name: "@", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
+		{Name: "ci", Exposure: apigen.ExposurePrivate, Service: "dev-qits-ci"},
+		{Name: "mirror", Exposure: apigen.ExposurePrivate, Service: "dev-qits-mirror"},
+		{Name: "public", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
+		{Name: "idp", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
+		{Name: "registry", Exposure: apigen.ExposurePublic, CNAME: "node.wohlben.eu"},
 	}, nil, "qits", "ci.qits", "idp.qits", "mirror.qits", "public.qits", "registry.qits", "retired.qits")
 	s.env.VIPs["dev-qits-ci"] = "10.231.0.3"
 	s.env.VIPs["dev-qits-mirror"] = "10.231.0.9"
-	s.zone.Put("node", "A", "public", "46.224.171.33")
-	s.zone.Put("retired.qits", "A", "private", "100.96.0.1")
-	s.zone.Put("public.qits", "A", "private", "100.96.0.1")
+	s.zone.Put("node", "A", apigen.ExposurePublic, "46.224.171.33")
+	s.zone.Put("retired.qits", "A", apigen.ExposurePrivate, "100.96.0.1")
+	s.zone.Put("public.qits", "A", apigen.ExposurePrivate, "100.96.0.1")
 	s.serve(ctx)
 }
 
@@ -57,11 +58,11 @@ func (s *states) estate() {
 // holds a record of the bootstrap that no source ever gave.
 func (s *states) findings() {
 	s.project(`[{"application":"qits-deployments-goservice","path":"` + deployerPath + `"},{"application":"qits-nodes","path":"/nodes/api/names"}]`)
-	s.attempt("qits-deployments-goservice", deployerPath, []records.SourceName{{Name: "ci", Exposure: "private", Service: "dev-qits-ci"}}, nil, "ci.qits")
+	s.attempt("qits-deployments-goservice", deployerPath, []records.SourceName{{Name: "ci", Exposure: apigen.ExposurePrivate, Service: "dev-qits-ci"}}, nil, "ci.qits")
 	s.attempt("qits-nodes", "/nodes/api/names", []records.SourceName{
-		{Name: "ci", Exposure: "private", Addresses: []string{"10.0.0.1"}},
-		{Name: "box", Exposure: "private", Addresses: []string{"10.0.0.2"}},
-		{Name: "_acme-challenge", Exposure: "public", CNAME: "elsewhere.example.org"},
+		{Name: "ci", Exposure: apigen.ExposurePrivate, Addresses: []string{"10.0.0.1"}},
+		{Name: "box", Exposure: apigen.ExposurePrivate, Addresses: []string{"10.0.0.2"}},
+		{Name: "_acme-challenge", Exposure: apigen.ExposurePublic, CNAME: "elsewhere.example.org"},
 	}, nil, "ci.qits", "box.qits")
 	s.attempt("qits-nodes", "/nodes/api/names", nil, errors.New("HTTP 503 unavailable"))
 	s.env.VIPs["dev-qits-ci"] = "10.231.0.3"
@@ -69,7 +70,7 @@ func (s *states) findings() {
 		OccurredAt: at.Add(time.Minute), Payload: `{"projectId":"p-qits","slug":"qits","names":[]}`}); err != nil {
 		s.t.Fatal(err)
 	}
-	s.zone.Put("registry.qits", "CNAME", "public", "node.wohlben.eu.")
+	s.zone.Put("registry.qits", "CNAME", apigen.ExposurePublic, "node.wohlben.eu.")
 	s.serve(context.Background())
 }
 

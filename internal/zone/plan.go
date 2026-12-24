@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 )
 
@@ -13,7 +14,7 @@ type Want struct {
 	Name     string
 	Type     string
 	Values   []string
-	Exposure string
+	Exposure apigen.Exposure
 }
 
 // Plan is what one pass converges on, in write order: the node first, the
@@ -68,8 +69,8 @@ type Inputs struct {
 func MakePlan(model *records.Model, in Inputs) Plan {
 	p := Plan{Reserved: map[string]bool{}, PublicActive: len(in.Node) > 0}
 	if p.PublicActive {
-		p.Node = addressWants(records.NodeLabel, in.Node, Public)
-		p.Apex = addressWants(records.Apex, in.Node, Public)
+		p.Node = addressWants(records.NodeLabel, in.Node, apigen.ExposurePublic)
+		p.Apex = addressWants(records.Apex, in.Node, apigen.ExposurePublic)
 	}
 	lookups := records.Lookups{VIP: in.VIP, Host: in.Host}
 	for _, a := range in.Node {
@@ -87,11 +88,11 @@ func MakePlan(model *records.Model, in Inputs) Plan {
 			continue
 		}
 		switch n.Target {
-		case records.TargetAddresses:
+		case apigen.RecordTargetAddresses:
 			p.Privates = append(p.Privates, addressWants(n.Name, n.Addresses, n.Exposure)...)
-		case records.TargetService:
+		case apigen.RecordTargetService:
 			p.Privates = append(p.Privates, Want{n.Name, "A", []string{addresses[0].String()}, n.Exposure})
-		case records.TargetCNAME:
+		case apigen.RecordTargetCname:
 			p.Others = append(p.Others, Want{n.Name, "CNAME", []string{n.CNAME + "."}, n.Exposure})
 		default:
 			p.CNAMEs = append(p.CNAMEs, Want{n.Name, "CNAME", []string{records.NodeLabel + "." + model.Domain + "."}, n.Exposure})
@@ -101,7 +102,7 @@ func MakePlan(model *records.Model, in Inputs) Plan {
 }
 
 // addressWants are the A and the AAAA RRSet of name.
-func addressWants(name string, addresses []string, exposure string) []Want {
+func addressWants(name string, addresses []string, exposure apigen.Exposure) []Want {
 	var v4, v6 []string
 	for _, a := range addresses {
 		if strings.Contains(a, ":") {

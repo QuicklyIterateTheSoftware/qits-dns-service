@@ -4,17 +4,19 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 )
 
 // SourceName is one name a name source gives (qits-4992), relative to its
 // project's own domain, which is "@". Exactly one of Addresses, Service and
 // CNAME is set.
 type SourceName struct {
-	Name      string   `json:"name"`
-	Exposure  string   `json:"exposure"`
-	Addresses []string `json:"addresses,omitempty"`
-	Service   string   `json:"service,omitempty"`
-	CNAME     string   `json:"cname,omitempty"`
+	Name      string          `json:"name"`
+	Exposure  apigen.Exposure `json:"exposure"`
+	Addresses []string        `json:"addresses,omitempty"`
+	Service   string          `json:"service,omitempty"`
+	CNAME     string          `json:"cname,omitempty"`
 }
 
 // SourceList is the last valid list of one source.
@@ -91,8 +93,8 @@ func ZoneName(domain, project string, n SourceName) (name, refused string) {
 // is the prefix of the service names, which gives a name its application.
 func FromSources(domain, environment string, projects []ProjectSources) (*Model, Findings) {
 	names := map[string]Name{
-		NodeLabel: {Name: NodeLabel, Kind: KindNode, Exposure: Public, Target: TargetNode, Source: SourcePlatform},
-		Apex:      {Name: Apex, Kind: KindApex, Exposure: Public, Target: TargetNode, Source: SourcePlatform},
+		NodeLabel: {Name: NodeLabel, Kind: KindNode, Exposure: apigen.ExposurePublic, Target: apigen.RecordTargetNode, Source: apigen.RecordSourcePlatform},
+		Apex:      {Name: Apex, Kind: KindApex, Exposure: apigen.ExposurePublic, Target: apigen.RecordTargetNode, Source: apigen.RecordSourcePlatform},
 	}
 	owner := map[string]string{}
 	var out Findings
@@ -114,23 +116,23 @@ func FromSources(domain, environment string, projects []ProjectSources) (*Model,
 					continue
 				}
 				owner[rel] = l.Application
-				n := Name{Name: rel, Kind: KindHost, Exposure: s.Exposure, Source: SourceNames}
+				n := Name{Name: rel, Kind: KindHost, Exposure: s.Exposure, Source: apigen.RecordSourceSource}
 				if s.Name == Apex {
 					n.Kind = KindDoor
 				}
 				switch {
 				case s.Service != "":
-					n.Target, n.Alias = TargetService, s.Service
+					n.Target, n.Alias = apigen.RecordTargetService, s.Service
 					if app, ok := strings.CutPrefix(s.Service, environment+"-"); ok {
 						n.Environment, n.Application = environment, app
 					}
 				case len(s.Addresses) > 0:
-					n.Target, n.Addresses = TargetAddresses, s.Addresses
+					n.Target, n.Addresses = apigen.RecordTargetAddresses, s.Addresses
 				case s.CNAME == NodeLabel+"."+domain:
 					// The node's own name: its addresses, without a lookup.
-					n.Target = TargetNode
+					n.Target = apigen.RecordTargetNode
 				default:
-					n.Target, n.CNAME = TargetCNAME, s.CNAME
+					n.Target, n.CNAME = apigen.RecordTargetCname, s.CNAME
 				}
 				names[rel] = n
 			}

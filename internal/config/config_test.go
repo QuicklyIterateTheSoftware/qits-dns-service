@@ -3,6 +3,8 @@ package config
 import (
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 )
 
 func TestTheZoneModeIsShadowUnlessWriteIsStated(t *testing.T) {
@@ -11,12 +13,12 @@ func TestTheZoneModeIsShadowUnlessWriteIsStated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ZoneMode != Shadow || c.Domain != "wohlben.eu" ||
+	if c.ZoneMode != apigen.ShadowZoneModeShadow || c.Domain != "wohlben.eu" ||
 		c.HetznerAPI != "http://dev-qits-egress-goservice:8081/hetzner/v1/" || c.OverlayListen != ":53" || c.TunnelListen != ":5300" {
 		t.Fatalf("%+v", c)
 	}
 	t.Setenv("QITS_DNS_ZONE_MODE", "WRITE")
-	if c, _ := Load(); c.ZoneMode != Write {
+	if c, _ := Load(); c.ZoneMode != apigen.ShadowZoneModeWrite {
 		t.Fatal(c.ZoneMode)
 	}
 	t.Setenv("QITS_DNS_ZONE_MODE", "yes")

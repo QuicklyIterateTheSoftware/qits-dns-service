@@ -6,7 +6,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -39,7 +38,7 @@ type Deps struct {
 	// Middleware checks the bearer and the roles: auth.Validator.Middleware.
 	Middleware func(roles ...string) func(http.Handler) http.Handler
 	// ZoneMode is shadow or write.
-	ZoneMode string
+	ZoneMode apigen.ShadowZoneMode
 	Log      *slog.Logger
 }
 
@@ -89,14 +88,8 @@ func (d *Deps) ListRecords(_ context.Context, call apigen.ListRecordsCall) (none
 		if application != "" && n.Application != application {
 			continue
 		}
-		exposure, err1 := apigen.ParseExposure(n.Exposure)
-		target, err2 := apigen.ParseRecordTarget(n.Target)
-		source, err3 := apigen.ParseRecordSource(n.Source)
-		if err := errors.Join(err1, err2, err3); err != nil {
-			return none, fmt.Errorf("the name %s: %w", n.Name, err)
-		}
-		r := apigen.Record{Name: n.Name, Fqdn: n.FQDN, Exposure: exposure, Environment: nullable(n.Environment),
-			Application: nullable(n.Application), Target: target, Source: source,
+		r := apigen.Record{Name: n.Name, Fqdn: n.FQDN, Exposure: n.Exposure, Environment: nullable(n.Environment),
+			Application: nullable(n.Application), Target: n.Target, Source: n.Source,
 			Answers: apigen.Answers{
 				Tunnel:  cur.Ask(responder.Tunnel, n.FQDN, dns.TypeA).String(),
 				Overlay: cur.Ask(responder.Overlay, n.FQDN, dns.TypeA).String(),
@@ -115,9 +108,7 @@ func (d *Deps) ListRecords(_ context.Context, call apigen.ListRecordsCall) (none
 func (d *Deps) GetShadow(context.Context, apigen.GetShadowCall) (none apigen.GetShadowAnswer, err error) {
 	rep := d.Reconciler.Last()
 	var s apigen.Shadow
-	if s.ZoneMode, err = apigen.ParseShadowZoneMode(d.ZoneMode); err != nil {
-		return none, err
-	}
+	s.ZoneMode = d.ZoneMode
 	for _, part := range []struct {
 		to   *[]apigen.Change
 		from []zone.Change
@@ -139,13 +130,10 @@ func changes(in []zone.Change) ([]apigen.Change, error) {
 	out := make([]apigen.Change, 0, len(in))
 	for _, c := range in {
 		kind, err := apigen.ParseChangeType(c.Type)
-		dto := apigen.Change{Name: c.Name, Type: kind, Values: c.Values}
-		if err == nil && c.Exposure != "" {
-			dto.Exposure, err = apigen.ParseExposure(c.Exposure)
-		}
 		if err != nil {
 			return nil, fmt.Errorf("the record %s: %w", c.Name, err)
 		}
+		dto := apigen.Change{Name: c.Name, Type: kind, Values: c.Values, Exposure: c.Exposure}
 		if c.TTL != 0 {
 			ttl := int64(c.TTL)
 			dto.TTL = &ttl

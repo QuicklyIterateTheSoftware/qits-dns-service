@@ -4,10 +4,12 @@ import (
 	"errors"
 	"net/netip"
 	"testing"
+
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 )
 
 func svc(name, service string) SourceName {
-	return SourceName{Name: name, Exposure: Private, Service: service}
+	return SourceName{Name: name, Exposure: apigen.ExposurePrivate, Service: service}
 }
 
 func from(p ...ProjectSources) (*Model, Findings) { return FromSources("wohlben.eu", "dev", p) }
@@ -21,8 +23,8 @@ func TestASourceNamesOnlyThingsUnderItsProject(t *testing.T) {
 		svc("@", "dev-landing"), svc("api.dev", "dev-api"), svc("qits", "dev-q"),
 		svc("idp.qits.wohlben.eu", "dev-evil"), svc("wohlben.eu", "dev-evil"), svc("idp.qits.", "dev-evil"),
 		svc("_acme-challenge", "dev-evil"), svc("*", "dev-evil"), svc("a-", "dev-evil"),
-		SourceName{Name: "me", Exposure: Private, Addresses: []string{"127.0.0.1"}},
-		SourceName{Name: "any", Exposure: Private, Addresses: []string{"10.0.0.1", "0.0.0.0"}})}},
+		SourceName{Name: "me", Exposure: apigen.ExposurePrivate, Addresses: []string{"127.0.0.1"}},
+		SourceName{Name: "any", Exposure: apigen.ExposurePrivate, Addresses: []string{"10.0.0.1", "0.0.0.0"}})}},
 		ProjectSources{"node", []SourceList{source("s", svc("@", "dev-evil"), svc("x", "dev-x"))}})
 	var got []string
 	for _, n := range m.Names {
@@ -40,7 +42,7 @@ func TestASourceNamesOnlyThingsUnderItsProject(t *testing.T) {
 	if len(f.Refused) != 9 || len(f.Clashes) != 0 {
 		t.Fatalf("%+v", f)
 	}
-	if n, _ := m.Lookup("node.wohlben.eu"); n.Target != TargetNode || n.Source != SourcePlatform {
+	if n, _ := m.Lookup("node.wohlben.eu"); n.Target != apigen.RecordTargetNode || n.Source != apigen.RecordSourcePlatform {
 		t.Fatalf("%+v", n)
 	}
 	if n, _ := m.Lookup("api.dev.acme.wohlben.eu"); n.Application != "api" || n.Environment != "dev" {
@@ -64,7 +66,9 @@ func TestTheSourceListedFirstWins(t *testing.T) {
 }
 
 func TestACNAMEIsFollowedToAddresses(t *testing.T) {
-	cname := func(name, to string) SourceName { return SourceName{Name: name, Exposure: Public, CNAME: to} }
+	cname := func(name, to string) SourceName {
+		return SourceName{Name: name, Exposure: apigen.ExposurePublic, CNAME: to}
+	}
 	long := []SourceName{}
 	for c := 'a'; c < 'l'; c++ {
 		long = append(long, cname("long-"+string(c), "long-"+string(c+1)+".acme.wohlben.eu"))
@@ -107,7 +111,7 @@ func TestACNAMEIsFollowedToAddresses(t *testing.T) {
 		}
 	}
 	// The node's own name is the target node: no lookup.
-	if n, _ := m.Lookup("node.acme.wohlben.eu"); n.Target != TargetNode || n.CNAME != "" {
+	if n, _ := m.Lookup("node.acme.wohlben.eu"); n.Target != apigen.RecordTargetNode || n.CNAME != "" {
 		t.Errorf("%+v", n)
 	}
 	aliases, hosts := m.Needs()

@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 )
 
 // The RRSet API client against a recording server: the paths, the bodies,
@@ -56,7 +58,7 @@ func TestHetznerSpeaksTheRRSetAPI(t *testing.T) {
 	if !strings.HasPrefix(seen[2], "GET /hetzner/v1/zones/wohlben.eu/rrsets/@/A ") {
 		t.Fatal(seen[2])
 	}
-	if err := h.Create(ctx, "ci.qits", "CNAME", []string{"node.wohlben.eu"}, Public); err != nil {
+	if err := h.Create(ctx, "ci.qits", "CNAME", []string{"node.wohlben.eu"}, apigen.ExposurePublic); err != nil {
 		t.Fatal(err)
 	}
 	var created map[string]any

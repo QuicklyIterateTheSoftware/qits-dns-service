@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 )
 
@@ -25,10 +26,10 @@ func TestAListIsReadAsTheFormatHasIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []records.SourceName{
-		{Name: "@", Exposure: "private", Service: "dev-acme-landing"},
-		{Name: "api.dev", Exposure: "private", Service: "dev-acme-api"},
-		{Name: "node1", Exposure: "private", Addresses: []string{"100.96.0.4", "fd00::4"}},
-		{Name: "www", Exposure: "public", CNAME: "node.example.org"},
+		{Name: "@", Exposure: apigen.ExposurePrivate, Service: "dev-acme-landing"},
+		{Name: "api.dev", Exposure: apigen.ExposurePrivate, Service: "dev-acme-api"},
+		{Name: "node1", Exposure: apigen.ExposurePrivate, Addresses: []string{"100.96.0.4", "fd00::4"}},
+		{Name: "www", Exposure: apigen.ExposurePublic, CNAME: "node.example.org"},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("%+v", got)

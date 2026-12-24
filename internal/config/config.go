@@ -7,15 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-// The zone modes (QITS_DNS_ZONE_MODE).
-const (
-	// Shadow lists the zone and reports the diff it would make; it never
-	// writes. The default.
-	Shadow = "shadow"
-	// Write converges the zone on the plan.
-	Write = "write"
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 )
 
 // Config is every setting the service reads. Load fills it from the
@@ -35,8 +28,10 @@ type Config struct {
 	// Environment is the deployment's own environment (QITS_ENVIRONMENT,
 	// default dev): the prefix of every wire alias.
 	Environment string
-	// ZoneMode is Shadow or Write (QITS_DNS_ZONE_MODE, default shadow).
-	ZoneMode string
+	// ZoneMode is QITS_DNS_ZONE_MODE: shadow, the default, lists the zone and
+	// reports the diff it would make, and never writes; write converges the
+	// zone on the plan.
+	ZoneMode apigen.ShadowZoneMode
 	// NodeAddress is every value of QITS_DNS_NODE_ADDRESS, unparsed: the
 	// node's public IPv4 and IPv6 addresses. Empty: no record that
 	// leads to the node is written and those names answer SERVFAIL.
@@ -105,7 +100,6 @@ func Load() (Config, error) {
 		TLSAddr:          get("QITS_HTTPS_ADDR", ":443"),
 		Domain:           Domain(os.Getenv("QITS_DOMAIN")),
 		Environment:      env,
-		ZoneMode:         strings.ToLower(get("QITS_DNS_ZONE_MODE", Shadow)),
 		OverlayListen:    get("QITS_DNS_OVERLAY_LISTEN", ":53"),
 		TunnelListen:     get("QITS_DNS_TUNNEL_LISTEN", ":5300"),
 		Upstreams:        list(os.Getenv("QITS_DNS_UPSTREAM")),
@@ -115,8 +109,10 @@ func Load() (Config, error) {
 	if c.Domain == "" {
 		return c, fmt.Errorf("QITS_DOMAIN is empty: the service has no zone to answer for")
 	}
-	if c.ZoneMode != Shadow && c.ZoneMode != Write {
-		return c, fmt.Errorf("QITS_DNS_ZONE_MODE: %q is neither %s nor %s", c.ZoneMode, Shadow, Write)
+	mode := strings.ToLower(get("QITS_DNS_ZONE_MODE", apigen.ShadowZoneModeShadow.String()))
+	var err error
+	if c.ZoneMode, err = apigen.ParseShadowZoneMode(mode); err != nil {
+		return c, fmt.Errorf("QITS_DNS_ZONE_MODE: %q is neither %s nor %s", mode, apigen.ShadowZoneModeShadow, apigen.ShadowZoneModeWrite)
 	}
 	for _, key := range []string{NodeAddressKey, OldNodeAddressKey} {
 		if v := list(os.Getenv(key)); len(v) > 0 {
@@ -127,7 +123,6 @@ func Load() (Config, error) {
 	if !strings.HasSuffix(c.HetznerAPI, "/") {
 		c.HetznerAPI += "/"
 	}
-	var err error
 	if c.UpstreamTimeout, err = duration("QITS_DNS_UPSTREAM_TIMEOUT", 2*time.Second); err != nil {
 		return c, err
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-dns-service/internal/api"
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
@@ -29,7 +30,7 @@ func start(t *testing.T) *testkit.Env {
 		t.Fatal(err)
 	}
 	if err := p.StoreAttempt(ctx, projection.Attempt{Project: "qits", Source: projection.Source{Application: "src", Path: "/names"}, Asked: time.Now(),
-		Names: []records.SourceName{{Name: "ci", Exposure: "private", Service: "dev-qits-ci"}}, Given: []string{"ci.qits"}}); err != nil {
+		Names: []records.SourceName{{Name: "ci", Exposure: apigen.ExposurePrivate, Service: "dev-qits-ci"}}, Given: []string{"ci.qits"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.MarkReachedHead(ctx, time.Now()); err != nil {

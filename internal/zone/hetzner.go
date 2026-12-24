@@ -10,11 +10,13 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 )
 
 // selector is the label_selector for the ownership label with either value,
 // Hetzner's set-based form.
-var selector = OwnerLabel + " in (" + Private + "," + Public + ")"
+var selector = OwnerLabel + " in (" + apigen.ExposurePrivate.String() + "," + apigen.ExposurePublic.String() + ")"
 
 // bodyLimit is how much of a refusal's body reaches the error.
 const bodyLimit = 300
@@ -139,10 +141,10 @@ func (h *Hetzner) Get(ctx context.Context, name, typ string) (*RRSet, error) {
 }
 
 // Create implements Records.
-func (h *Hetzner) Create(ctx context.Context, name, typ string, values []string, exposure string) error {
+func (h *Hetzner) Create(ctx context.Context, name, typ string, values []string, exposure apigen.Exposure) error {
 	_, _, err := h.call(ctx, http.MethodPost, h.rrsets(), map[string]any{
 		"name": name, "type": typ, "ttl": TTL,
-		"labels":  map[string]string{OwnerLabel: exposure},
+		"labels":  map[string]string{OwnerLabel: exposure.String()},
 		"records": recordsBody(typ, values),
 	}, false)
 	return err

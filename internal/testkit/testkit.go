@@ -27,6 +27,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"qits.wohlben.eu/qits-dns-service/internal/api"
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	"qits.wohlben.eu/qits-dns-service/internal/config"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
@@ -201,7 +202,7 @@ func Database(t testing.TB) *db.Pool {
 
 // Config is a test service's configuration.
 func Config() config.Config {
-	return config.Config{Domain: "wohlben.eu", Environment: "dev", ZoneMode: config.Shadow,
+	return config.Config{Domain: "wohlben.eu", Environment: "dev", ZoneMode: apigen.ShadowZoneModeShadow,
 		NodeAddress: []string{"46.224.171.33"}, NodeAddressSetting: config.NodeAddressKey}
 }
 
@@ -243,7 +244,7 @@ func Start(t testing.TB, records zone.Records) *Env {
 		t.Fatal(err)
 	}
 	deps := &api.Deps{Engine: eng, Reconciler: rec, Middleware: (&auth.Validator{IdpURL: idp.URL}).Middleware,
-		ZoneMode: config.Shadow, Log: log}
+		ZoneMode: apigen.ShadowZoneModeShadow, Log: log}
 	var probes health.Registry
 	srv := httptest.NewServer(server.New(deps, &probes))
 	t.Cleanup(srv.Close)
@@ -303,8 +304,8 @@ type MemoryZone struct {
 func NewZone() *MemoryZone { return &MemoryZone{RRSets: map[string]zone.RRSet{}} }
 
 // Put stores an owned RRSet.
-func (z *MemoryZone) Put(name, typ, exposure string, values ...string) {
-	z.RRSets[name+"/"+typ] = zone.RRSet{Name: name, Type: typ, TTL: zone.TTL, Labels: map[string]string{zone.OwnerLabel: exposure}, Values: values}
+func (z *MemoryZone) Put(name, typ string, exposure apigen.Exposure, values ...string) {
+	z.RRSets[name+"/"+typ] = zone.RRSet{Name: name, Type: typ, TTL: zone.TTL, Labels: map[string]string{zone.OwnerLabel: exposure.String()}, Values: values}
 }
 
 // Owned implements zone.Records.
@@ -327,7 +328,7 @@ func (z *MemoryZone) Get(_ context.Context, name, typ string) (*zone.RRSet, erro
 }
 
 // Create implements zone.Records.
-func (z *MemoryZone) Create(_ context.Context, name, typ string, values []string, exposure string) error {
+func (z *MemoryZone) Create(_ context.Context, name, typ string, values []string, exposure apigen.Exposure) error {
 	z.Put(name, typ, exposure, values...)
 	return nil
 }

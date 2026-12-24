@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/names"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
@@ -54,8 +55,8 @@ func start(t *testing.T) *platform {
 	t.Cleanup(srv.Close)
 	p.reader = &names.Reader{Projection: p.env.Projection, Domain: "wohlben.eu", Environment: "dev", Log: testkit.Logger(),
 		Base: func(app string) string { return srv.URL + "/" + app }}
-	p.zone.Put("node", "A", "public", "46.224.171.33")
-	p.zone.Put("@", "A", "public", "46.224.171.33")
+	p.zone.Put("node", "A", apigen.ExposurePublic, "46.224.171.33")
+	p.zone.Put("@", "A", apigen.ExposurePublic, "46.224.171.33")
 	return p
 }
 
@@ -106,7 +107,7 @@ func (p *platform) zoned() string {
 	var out []string
 	for _, r := range p.zone.RRSets {
 		if r.Name != "node" && r.Name != "@" {
-			out = append(out, r.Name+" "+r.Type+" "+strings.Join(r.Values, ",")+" "+r.Exposure())
+			out = append(out, r.Name+" "+r.Type+" "+strings.Join(r.Values, ",")+" "+r.Exposure().String())
 		}
 	}
 	slices.Sort(out)
@@ -160,10 +161,10 @@ func TestTheSwitchChangesNothingAndASourceThatIsAwayTakesNothingAway(t *testing.
 			name = l[0] + ".qits"
 		}
 		want[name+".wohlben.eu"] = "A " + ip
-		p.zone.Put(name, "A", "private", ip)
+		p.zone.Put(name, "A", apigen.ExposurePrivate, ip)
 	}
 	entries = append(entries, entry{"public", "public", map[string]any{"cname": "node.wohlben.eu"}})
-	p.zone.Put("public.qits", "CNAME", "public", "node.wohlben.eu.")
+	p.zone.Put("public.qits", "CNAME", apigen.ExposurePublic, "node.wohlben.eu.")
 	p.answers["deployer"] = list(entries...)
 	p.lists("deployer")
 	before := p.zoned()
@@ -210,8 +211,8 @@ func TestTheSwitchChangesNothingAndASourceThatIsAwayTakesNothingAway(t *testing.
 func TestTheBootstrapsNamesStayUntilASourceGivesThem(t *testing.T) {
 	p := start(t)
 	p.env.VIPs["dev-events"], p.env.VIPs["dev-registry"] = "10.231.0.3", "10.231.0.4"
-	p.zone.Put("registry.qits", "CNAME", "public", "node.wohlben.eu.")
-	p.zone.Put("idp.qits", "A", "private", "10.231.0.2")
+	p.zone.Put("registry.qits", "CNAME", apigen.ExposurePublic, "node.wohlben.eu.")
+	p.zone.Put("idp.qits", "A", apigen.ExposurePrivate, "10.231.0.2")
 	seeded := "idp.qits A 10.231.0.2 private\nregistry.qits CNAME node.wohlben.eu. public"
 	p.lists("deployer")
 	p.converge()
@@ -382,7 +383,7 @@ func TestThePlatformsOwnProjectKeepsItsNames(t *testing.T) {
 func TestNoDoorOfItsOwnAndNothingOutsideTheProject(t *testing.T) {
 	p := start(t)
 	p.event("ProjectCreated", `{"projectId":"q","slug":"acme","names":[]}`)
-	p.zone.Put("_acme-challenge.qits", "TXT", "", "digest")
+	p.zone.Put("_acme-challenge.qits", "TXT", apigen.Exposure{}, "digest")
 	p.answers["evil"] = list(service("x", "x"), service("_acme-challenge", "x"), service("node.wohlben.eu", "x"), service("*", "x"))
 	p.answers["late"] = list(service("x", "other"))
 	p.env.VIPs["dev-x"], p.env.VIPs["dev-other"] = "10.231.0.1", "10.231.0.2"

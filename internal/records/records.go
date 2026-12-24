@@ -8,33 +8,8 @@ import (
 	"cmp"
 	"slices"
 	"strings"
-)
 
-// The exposures a name carries; they are also the zone's ownership label
-// values (qits-exposure=public|private).
-const (
-	Public  = "public"
-	Private = "private"
-)
-
-// The targets: what a name answers.
-const (
-	// TargetNode answers the node's public addresses.
-	TargetNode = "node"
-	// TargetService answers the service's own VIP.
-	TargetService = "service"
-	// TargetAddresses answers the addresses the source stated.
-	TargetAddresses = "addresses"
-	// TargetCNAME answers whatever another name answers.
-	TargetCNAME = "cname"
-)
-
-// Where a name's row comes from.
-const (
-	// SourcePlatform is this service's own setting: the node and the apex.
-	SourcePlatform = "platform"
-	// SourceNames is a name source that the project's wrapper lists.
-	SourceNames = "source"
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 )
 
 // The kinds of name.
@@ -65,19 +40,23 @@ type Name struct {
 	FQDN string
 	Kind string
 	// Exposure is public or private.
-	Exposure    string
+	Exposure    apigen.Exposure
 	Environment string
 	Application string
 	// Alias is <env>-<application>, the service's wire alias; "" for a name
 	// no application stands behind.
 	Alias string
-	// Target is one of the targets above.
-	Target string
-	// Addresses are the literals of a TargetAddresses.
+	// Target is what the name answers: the node's public addresses, the
+	// service's own VIP, the addresses the source stated, or whatever another
+	// name answers.
+	Target apigen.RecordTarget
+	// Addresses are the literals of the target addresses.
 	Addresses []string
-	// CNAME is the full name of a TargetCNAME, without the trailing dot.
-	CNAME  string
-	Source string
+	// CNAME is the full name of the target cname, without the trailing dot.
+	CNAME string
+	// Source is where the row comes from: this service's own setting (the node
+	// and the apex), or a name source that the project's wrapper lists.
+	Source apigen.RecordSource
 }
 
 // Model is every name of one state.

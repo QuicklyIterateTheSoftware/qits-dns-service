@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 )
 
@@ -35,7 +36,7 @@ type Change struct {
 	Name     string
 	Type     string
 	Values   []string
-	Exposure string
+	Exposure apigen.Exposure
 	TTL      int
 }
 
@@ -377,7 +378,7 @@ func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, given
 				if !plan.PublicActive || !nodeInPlace || !p.allInPlaceBelow(base, plan) {
 					continue
 				}
-			} else if rr.Exposure() == Public && !plan.PublicActive {
+			} else if rr.Exposure() == apigen.ExposurePublic && !plan.PublicActive {
 				continue
 			}
 			p.delete(ctx, name, typ)
@@ -414,10 +415,10 @@ func (r *Reconciler) finish(zone *recorder, seed bool) {
 		}
 	}
 	for _, c := range rep.Create {
-		say("create", c, "values", c.Values, "exposure", c.Exposure)
+		say("create", c, "values", c.Values, "exposure", c.Exposure.String())
 	}
 	for _, c := range rep.Set {
-		say("update", c, "values", c.Values, "exposure", c.Exposure, "ttl", c.TTL)
+		say("update", c, "values", c.Values, "exposure", c.Exposure.String(), "ttl", c.TTL)
 	}
 	for _, c := range rep.Delete {
 		say("delete", c)
@@ -547,7 +548,7 @@ func (p *pass) update(ctx context.Context, w Want, existing RRSet) error {
 		for k, v := range existing.Labels {
 			labels[k] = v
 		}
-		labels[OwnerLabel] = w.Exposure
+		labels[OwnerLabel] = w.Exposure.String()
 		if err := p.zone.SetLabels(ctx, w.Name, w.Type, labels); err != nil {
 			return err
 		}
@@ -657,7 +658,7 @@ type recorder struct {
 	report Report
 }
 
-func (z *recorder) Create(ctx context.Context, name, typ string, values []string, exposure string) error {
+func (z *recorder) Create(ctx context.Context, name, typ string, values []string, exposure apigen.Exposure) error {
 	if z.write {
 		if err := z.Records.Create(ctx, name, typ, values, exposure); err != nil {
 			return err

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 )
 
 // Lookups are what answers need besides the model.
@@ -31,7 +33,7 @@ var (
 func (m *Model) Resolve(n Name, l Lookups) (addresses []netip.Addr, service bool, err error) {
 	for range maxHops {
 		switch n.Target {
-		case TargetService:
+		case apigen.RecordTargetService:
 			if l.VIP != nil && n.Alias != "" {
 				if v, ok := l.VIP(n.Alias); ok {
 					if a, err := netip.ParseAddr(v); err == nil && a.Is4() {
@@ -40,13 +42,13 @@ func (m *Model) Resolve(n Name, l Lookups) (addresses []netip.Addr, service bool
 				}
 			}
 			return nil, true, ErrUnknown
-		case TargetAddresses:
+		case apigen.RecordTargetAddresses:
 			for _, v := range n.Addresses {
 				if a, err := netip.ParseAddr(v); err == nil {
 					addresses = append(addresses, a)
 				}
 			}
-		case TargetCNAME:
+		case apigen.RecordTargetCname:
 			if next, ok := m.Lookup(n.CNAME); ok {
 				n = next
 				continue
@@ -70,9 +72,9 @@ func (m *Model) Resolve(n Name, l Lookups) (addresses []netip.Addr, service bool
 func (m *Model) Needs() (aliases, hosts []string) {
 	for _, n := range m.Names {
 		switch n.Target {
-		case TargetService:
+		case apigen.RecordTargetService:
 			aliases = append(aliases, n.Alias)
-		case TargetCNAME:
+		case apigen.RecordTargetCname:
 			if _, ok := m.Lookup(n.CNAME); !ok {
 				hosts = append(hosts, n.CNAME)
 			}

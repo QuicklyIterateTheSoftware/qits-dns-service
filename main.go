@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-dns-service/internal/api"
+	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	internalcert "qits.wohlben.eu/qits-dns-service/internal/certificate"
 	"qits.wohlben.eu/qits-dns-service/internal/config"
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
@@ -145,7 +146,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Zone: func(context.Context) (zone.Records, error) {
 			return &zone.Hetzner{API: cfg.HetznerAPI, Zone: cfg.Domain, Bearer: bearer(cfg, tokens)}, nil
 		},
-		Write: cfg.ZoneMode == config.Write,
+		Write: cfg.ZoneMode == apigen.ShadowZoneModeWrite,
 		Lock:  advisoryLock(pool, ZoneLock),
 		Log:   log,
 	}
@@ -228,7 +229,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	log.Info("qits-dns-service listening", "addr", plain.Addr().String(), "tls", secure != nil,
 		"gate", certificate != nil && cfg.Ingress.Gate, "overlay", cfg.OverlayListen, "tunnel", cfg.TunnelListen,
-		"zone", cfg.Domain, "zoneMode", cfg.ZoneMode, "upstreams", upstreams)
+		"zone", cfg.Domain, "zoneMode", cfg.ZoneMode.String(), "upstreams", upstreams)
 	if listening != nil {
 		listening(plain.Addr(), secure)
 	}

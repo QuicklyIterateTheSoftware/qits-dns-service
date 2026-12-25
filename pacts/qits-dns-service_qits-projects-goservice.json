@@ -84,6 +84,10 @@
             {
               "application": "contract-names",
               "path": "/contract-names/api/names"
+            },
+            {
+              "application": "contract-service",
+              "path": "/contract-service/api/names"
             }
           ],
           "projectId": "00000000-0000-4000-8000-000000000001",
@@ -95,16 +99,7 @@
       "description": "ProjectChanged published by reconcileProject to dns.project-name-sources",
       "matchingRules": {
         "body": {
-          "$.names": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "type",
-                "min": 0
-              }
-            ]
-          },
-          "$.names[*].application": {
+          "$.names[0].application": {
             "combine": "AND",
             "matchers": [
               {
@@ -112,7 +107,23 @@
               }
             ]
           },
-          "$.names[*].path": {
+          "$.names[0].path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.names[1].application": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.names[1].path": {
             "combine": "AND",
             "matchers": [
               {
@@ -235,6 +246,10 @@
             {
               "application": "contract-names",
               "path": "/contract-names/api/names"
+            },
+            {
+              "application": "contract-service",
+              "path": "/contract-service/api/names"
             }
           ],
           "projectId": "00000000-0000-4000-8000-000000000001",
@@ -246,16 +261,7 @@
       "description": "ProjectCreated published by createProject to dns.project-name-sources",
       "matchingRules": {
         "body": {
-          "$.names": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "type",
-                "min": 0
-              }
-            ]
-          },
-          "$.names[*].application": {
+          "$.names[0].application": {
             "combine": "AND",
             "matchers": [
               {
@@ -263,7 +269,23 @@
               }
             ]
           },
-          "$.names[*].path": {
+          "$.names[0].path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.names[1].application": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.names[1].path": {
             "combine": "AND",
             "matchers": [
               {

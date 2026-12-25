@@ -100,11 +100,9 @@ func projectEventsPact(t *testing.T) contracts.ConsumerPact {
 			Consumes: consumes, Handle: handleProjection(t, listener, name),
 		}
 	}
-	// The kit gives every element of a bound list the shape of the recorded ones, so the two
-	// recorded sources would reach the listener as two equal ones, which it refuses as unusable.
-	// names is bound at any length instead: one source, as the provider may state any number.
+	// names keeps its two recorded sources: the listener refuses two equal ones as unusable.
 	sourcesOf := func(e contracts.GoldenEvent) contracts.GoldenEvent {
-		e.AnyLength = []string{"names"}
+		e.KeepsElements = []string{"names"}
 		return e
 	}
 	lifecycle := []string{"projectId", "slug", "supportsEnvironments"}
@@ -119,8 +117,9 @@ func projectEventsPact(t *testing.T) contracts.ConsumerPact {
 }
 
 // handleProjection gives the payload to the listener of Projection.Listeners with this consumer
-// id, on a database of its own, and holds that it moved a row (Projection.Changed). A
-// ProjectDeleted of a project no event created moves its row too: it is recorded as absent.
+// id, on a database of its own, and holds that it moved a row (Projection.Changed), and that
+// dns.project-name-sources stored both recorded sources. A ProjectDeleted of a project no event
+// created moves its row too: it is recorded as absent.
 func handleProjection(t *testing.T, consumer, name string) func(context.Context, []byte) error {
 	return func(ctx context.Context, payload []byte) error {
 		moved := 0
@@ -135,6 +134,15 @@ func handleProjection(t *testing.T, consumer, name string) func(context.Context,
 			}
 			if moved == 0 {
 				return fmt.Errorf("%s moved no row on %s", consumer, payload)
+			}
+			if consumer == projection.SourcesConsumer {
+				var stored int
+				if err := p.DB.QueryRow(ctx, "select jsonb_array_length(sources) from dns_project_sources").Scan(&stored); err != nil {
+					return err
+				}
+				if stored != 2 {
+					return fmt.Errorf("%s stored %d sources on %s, want both", consumer, stored, payload)
+				}
 			}
 			return nil
 		}

@@ -6,6 +6,144 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-deployments-goservice",
+            "event": "DeploymentActive",
+            "listener": "dns.deployment-active",
+            "scenario": "a-release-is-deployed"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "applicationName": "contract-app",
+          "browserHost": "contract",
+          "endpoints": [
+            {
+              "path": "/contract",
+              "upstreamHost": "dev-contract-app",
+              "upstreamPort": 8080
+            }
+          ],
+          "environmentName": "dev",
+          "exposure": "private",
+          "finishedAt": "2026-01-01T00:00:00Z",
+          "ingress": "direct",
+          "publicName": true
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "DeploymentActive published by a-release-is-deployed to dns.deployment-active",
+      "matchingRules": {
+        "body": {
+          "$.applicationName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.browserHost": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.endpoints": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type",
+                "max": 1,
+                "min": 1
+              }
+            ]
+          },
+          "$.endpoints[*].path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.endpoints[*].upstreamHost": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.endpoints[*].upstreamPort": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "number"
+              }
+            ]
+          },
+          "$.environmentName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.exposure": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.finishedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+              }
+            ]
+          },
+          "$.ingress": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.publicName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-release-is-deployed"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-deployments-goservice",
             "operationId": "listNames"

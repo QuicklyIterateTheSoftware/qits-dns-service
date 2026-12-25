@@ -28,3 +28,5 @@ contracts:
     qits-certificates-service: { packages: [maven] }
     # The deployer as a name source (qits-4994).
     qits-deployments-goservice: { packages: [maven] }
+    # The project events the projection reads (qits-5245).
+    qits-projects-goservice: { packages: [maven] }

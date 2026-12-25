@@ -98,7 +98,7 @@ func listeners() []contracts.CatchUpListener {
 // introspection, qits-3260), the bus's publish and the durable listeners'
 // catch-up reads, and the read of the name sources.
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
-	return []contracts.ConsumerPact{
+	return contracts.Merge(t,
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{Discover: auth.PactDiscover, JWKS: auth.PactJWKS, Mint: auth.PactMint,
 			// The gate (qits-3260): a caller's client pair, and a qits_tok_ value.
 			Grant: auth.PactGrant, IntrospectToken: auth.PactIntrospectToken}),
@@ -110,7 +110,11 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		// The certificate held in memory (qits-3258).
 		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch}),
 		namesPact(t),
-	}
+		// The events the durable listeners read (qits-5245).
+		certificateEventsPact(t),
+		deploymentActivePact(t),
+		projectEventsPact(t),
+	)
 }
 
 // deployerMasters are the deployer's recorded answers of listNames, copied from

@@ -8,12 +8,12 @@ require (
 	github.com/miekg/dns v1.1.73
 	github.com/pact-foundation/pact-go/v2 v2.9.1
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
-	qits.wohlben.eu/qits-deployments-goservice-golden-masters v0.20261227.105959
+	qits.wohlben.eu/qits-deployments-goservice-golden-masters v0.20261227.161215
 	qits.wohlben.eu/qits-events-golden-masters v0.20261226.133632
 	qits.wohlben.eu/qits-eventstream-golib v0.20261226.133940
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261227.132202
-	qits.wohlben.eu/qits-integrations-golib v0.20261227.95558
-	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261227.154115
+	qits.wohlben.eu/qits-integrations-golib v0.20261227.192457
+	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261227.184340
 )
 
 require (

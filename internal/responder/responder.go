@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
@@ -38,7 +39,9 @@ const (
 	ServiceTTL = 10
 )
 
-// View is which of the two views a socket answers.
+// View is which of the two views a socket answers. A log record gets it as
+// string(view): the bridge to OpenTelemetry writes a named type as
+// "unhandled: (responder.View) tunnel".
 type View string
 
 // The views.
@@ -148,6 +151,7 @@ type Server struct {
 	Log     *slog.Logger
 
 	udp, tcp *dns.Server
+	serving  sync.WaitGroup // the two serve loops
 }
 
 // Listen binds UDP and TCP and serves until Shutdown. It returns once both
@@ -165,16 +169,16 @@ func (s *Server) Listen() error {
 	}
 	s.udp = &dns.Server{PacketConn: pc, Handler: h}
 	s.tcp = &dns.Server{Listener: ln, Handler: h}
-	go func() {
+	s.serving.Go(func() {
 		if err := s.udp.ActivateAndServe(); err != nil && s.Log != nil {
-			s.Log.Error("DNS socket stopped", "view", s.View, "net", "udp", "error", err)
+			s.Log.Error("DNS socket stopped", "view", string(s.View), "network.transport", "udp", "error", err)
 		}
-	}()
-	go func() {
+	})
+	s.serving.Go(func() {
 		if err := s.tcp.ActivateAndServe(); err != nil && s.Log != nil {
-			s.Log.Error("DNS socket stopped", "view", s.View, "net", "tcp", "error", err)
+			s.Log.Error("DNS socket stopped", "view", string(s.View), "network.transport", "tcp", "error", err)
 		}
-	}()
+	})
 	return nil
 }
 
@@ -223,10 +227,19 @@ func (s *Server) serve(w dns.ResponseWriter, req *dns.Msg) {
 		}
 	}
 	if s.Log != nil && s.Log.Enabled(context.Background(), slog.LevelDebug) {
-		s.Log.Debug("DNS query", "view", s.View, "name", q.Name, "type", dns.TypeToString[q.Qtype], "from", w.RemoteAddr().String(),
+		s.Log.Debug("DNS query", "view", string(s.View), "network.transport", transport(w), "name", q.Name, "type", dns.TypeToString[q.Qtype], "from", w.RemoteAddr().String(),
 			"rcode", dns.RcodeToString[ans.Rcode], "answers", len(ans.A))
 	}
 	_ = w.WriteMsg(resp)
+}
+
+// transport is what a query came over, "udp" or "tcp": the values of
+// OpenTelemetry's network.transport.
+func transport(w dns.ResponseWriter) string {
+	if _, ok := w.RemoteAddr().(*net.TCPAddr); ok {
+		return "tcp"
+	}
+	return "udp"
 }
 
 // forward relays a query to the upstreams in order and the first answer
@@ -239,10 +252,7 @@ func (s *Server) forward(w dns.ResponseWriter, req *dns.Msg) {
 		_ = w.WriteMsg(resp)
 		return
 	}
-	network := "udp"
-	if _, ok := w.RemoteAddr().(*net.TCPAddr); ok {
-		network = "tcp"
-	}
+	network := transport(w)
 	timeout := s.Timeout
 	if timeout <= 0 {
 		timeout = 2 * time.Second
@@ -262,7 +272,7 @@ func (s *Server) forward(w dns.ResponseWriter, req *dns.Msg) {
 		last = errors.New("no answer")
 	}
 	if s.Log != nil {
-		s.Log.Debug("DNS query: SERVFAIL, the upstream did not answer", "view", s.View, "name", req.Question[0].Name, "error", last)
+		s.Log.Debug("DNS query: SERVFAIL, the upstream did not answer", "view", string(s.View), "network.transport", network, "name", req.Question[0].Name, "error", last)
 	}
 	resp := new(dns.Msg)
 	resp.SetRcode(req, dns.RcodeServerFailure)

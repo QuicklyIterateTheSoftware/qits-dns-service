@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/miekg/dns"
 	"qits.wohlben.eu/qits-dns-service/internal/config"
+	"qits.wohlben.eu/qits-dns-service/internal/responder"
 	"qits.wohlben.eu/qits-dns-service/internal/testkit"
 	"qits.wohlben.eu/qits-dns-service/migrations"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -92,36 +93,13 @@ func schema(t *testing.T, migrate bool) string {
 	return url
 }
 
-// freePort is a port free for both UDP and TCP on 127.0.0.1, as a DNS view
-// binds both on one address.
-func freePort(t *testing.T) string {
-	t.Helper()
-	for range 50 {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		addr := ln.Addr().String()
-		pc, err := net.ListenPacket("udp", addr)
-		ln.Close()
-		if err != nil {
-			continue
-		}
-		pc.Close()
-		return addr
-	}
-	t.Fatal("no port free for UDP and TCP")
-	return ""
-}
-
 // environment sets everything run reads for a working service, behind the
-// edge: no certificate. It returns the fake idp and the two DNS views'
-// addresses.
-func environment(t *testing.T) (*testkit.Idp, string, string) {
+// edge: no certificate. Every listener takes port 0, so a DNS view has one
+// port for UDP and another for TCP. It returns the fake idp.
+func environment(t *testing.T) *testkit.Idp {
 	t.Helper()
 	mainDB, esDB := schema(t, true), schema(t, false) // before QITS_DOMAIN changes: pgtest may read it
 	idp := testkit.NewIdp(t)
-	overlay, tunnel := freePort(t), freePort(t)
 	for k, v := range map[string]string{
 		"QITS_DOMAIN":                     domain,
 		"QITS_ENVIRONMENT":                "dev",
@@ -133,8 +111,8 @@ func environment(t *testing.T) (*testkit.Idp, string, string) {
 		"QITS_RESOURCE_EVENTSTREAM_URL":   esDB,
 		"QITS_EVENTSTREAM_ENABLED":        "false",
 		"QITS_HTTP_ADDR":                  "127.0.0.1:0",
-		"QITS_DNS_OVERLAY_LISTEN":         overlay,
-		"QITS_DNS_TUNNEL_LISTEN":          tunnel,
+		"QITS_DNS_OVERLAY_LISTEN":         "127.0.0.1:0",
+		"QITS_DNS_TUNNEL_LISTEN":          "127.0.0.1:0",
 		"QITS_DNS_UPSTREAM":               "127.0.0.1:1",
 		"QITS_DNS_HETZNER_API_URL":        "http://127.0.0.1:1/hetzner/v1/",
 		"QITS_DNS_NODE_ADDRESS":           node,
@@ -147,7 +125,7 @@ func environment(t *testing.T) (*testkit.Idp, string, string) {
 	} {
 		t.Setenv(k, v)
 	}
-	return idp, overlay, tunnel
+	return idp
 }
 
 // certificate writes a self-signed pair for the served names, as the
@@ -177,9 +155,9 @@ func certificate(t *testing.T) (string, string) {
 
 // deployer sets what the deployer sets for `tls: wildcard`, on top of the
 // working environment.
-func deployer(t *testing.T) (*testkit.Idp, string, string) {
+func deployer(t *testing.T) *testkit.Idp {
 	t.Helper()
-	idp, overlay, tunnel := environment(t)
+	idp := environment(t)
 	crt, key := certificate(t)
 	for k, v := range map[string]string{
 		"QITS_TLS_CERT_FILE": crt, "QITS_TLS_KEY_FILE": key,
@@ -193,18 +171,33 @@ func deployer(t *testing.T) (*testkit.Idp, string, string) {
 	// the gate's.
 	t.Setenv(tlscert.EnvURL, "https://127.0.0.1:1/certificates/api/public-certificate")
 	t.Setenv(tlscert.EnvAllowedHosts, "")
-	return idp, overlay, tunnel
+	return idp
 }
 
 // serveBoth runs the service until the test ends and returns its plain and
 // TLS base URLs ("" without TLS).
 func serveBoth(t *testing.T) (string, string) {
 	t.Helper()
+	plain, secure, _ := serveAll(t)
+	return plain, secure
+}
+
+// serveAll is serveBoth, and also returns the bound DNS views.
+func serveAll(t *testing.T) (string, string, []*responder.Server) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	type addrs struct{ plain, secure net.Addr }
+	type addrs struct {
+		plain, secure net.Addr
+		views         []*responder.Server
+	}
 	got := make(chan addrs, 1)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, func(p, s net.Addr) { got <- addrs{p, s} }) }()
+	go func() {
+		// Closed, so that the cleanup does not wait for an end the select
+		// below has already read.
+		defer close(done)
+		done <- run(ctx, func(p, s net.Addr, v []*responder.Server) { got <- addrs{p, s, v} })
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -219,13 +212,13 @@ func serveBoth(t *testing.T) (string, string) {
 		if a.secure != nil {
 			secure = "https://" + a.secure.String()
 		}
-		return "http://" + a.plain.String(), secure
+		return "http://" + a.plain.String(), secure, a.views
 	case err := <-done:
 		t.Fatalf("run stopped at start: %v", err)
 	case <-time.After(time.Minute):
 		t.Fatal("run did not start")
 	}
-	return "", ""
+	return "", "", nil
 }
 
 var insecure = &http.Client{Transport: &http.Transport{
@@ -273,7 +266,7 @@ func basic(user, password string) string {
 // Every caller of the HTTP API, in the credential form it sends, on both
 // ports, with the gate on.
 func TestDirectIngressAdmitsEveryCaller(t *testing.T) {
-	idp, _, _ := deployer(t)
+	idp := deployer(t)
 	plain, secure := serveBoth(t)
 	if secure == "" {
 		t.Fatal("no TLS listener with the deployer's certificate")
@@ -378,21 +371,24 @@ func TestDirectIngressAdmitsEveryCaller(t *testing.T) {
 // gate on, both views answer on UDP and TCP with no credential of any kind,
 // as before.
 func TestTheDNSPortsAnswerWithoutACredential(t *testing.T) {
-	_, overlay, tunnel := deployer(t)
-	_, secure := serveBoth(t)
+	deployer(t)
+	_, secure, views := serveAll(t)
 	if secure == "" {
 		t.Fatal("no TLS listener with the deployer's certificate")
 	}
-	for view, addr := range map[string]string{"overlay": overlay, "tunnel": tunnel} {
-		for _, network := range []string{"udp", "tcp"} {
+	if len(views) != 2 || views[0].View != responder.Overlay || views[1].View != responder.Tunnel {
+		t.Fatalf("not the overlay and the tunnel view: %v", views)
+	}
+	for _, v := range views {
+		for network, addr := range map[string]string{"udp": v.UDPAddr(), "tcp": v.TCPAddr()} {
 			q := new(dns.Msg)
 			q.SetQuestion("node."+domain+".", dns.TypeA)
 			res, _, err := (&dns.Client{Net: network, Timeout: 5 * time.Second}).Exchange(q, addr)
 			if err != nil {
-				t.Fatalf("%s %s: %v", view, network, err)
+				t.Fatalf("%s %s: %v", v.View, network, err)
 			}
 			if res.Rcode != dns.RcodeSuccess || len(res.Answer) != 1 || res.Answer[0].(*dns.A).A.String() != node {
-				t.Fatalf("%s %s: %v", view, network, res)
+				t.Fatalf("%s %s: %v", v.View, network, res)
 			}
 		}
 	}
@@ -401,7 +397,7 @@ func TestTheDNSPortsAnswerWithoutACredential(t *testing.T) {
 // idp out of reach: a credential that needs idp is 503, never 401. Each
 // waits out the gate's idp retry window, so the plain port only.
 func TestDirectIngressAnswers503WhileIdpIsAway(t *testing.T) {
-	idp, _, _ := deployer(t)
+	idp := deployer(t)
 	plain, _ := serveBoth(t)
 	idp.Close()
 	for _, h := range []string{basic(testkit.GrantClientID, testkit.GrantClientSecret), "Bearer " + testkit.LiveToken} {
@@ -427,7 +423,7 @@ func TestDirectIngressIsOffWithoutTheCertificateOrBySetting(t *testing.T) {
 		{"QITS_INGRESS_AUTH_ENABLED=false", map[string]string{"QITS_INGRESS_AUTH_ENABLED": "false"}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			idp, _, _ := deployer(t)
+			idp := deployer(t)
 			for k, v := range c.set {
 				t.Setenv(k, v)
 			}
@@ -499,7 +495,7 @@ func TestRunRefusesToStart(t *testing.T) {
 				t.Setenv(k, v)
 			}
 			var called atomic.Bool
-			err := run(context.Background(), func(_, _ net.Addr) { called.Store(true) })
+			err := run(context.Background(), func(_, _ net.Addr, _ []*responder.Server) { called.Store(true) })
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}

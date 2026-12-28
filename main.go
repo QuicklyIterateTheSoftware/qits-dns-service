@@ -60,8 +60,8 @@ func main() {
 
 // run serves until ctx ends, configured from the environment. listening,
 // when set, is told the HTTP addresses: plain, and TLS (nil without a
-// certificate).
-func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
+// certificate), and the DNS views, both bound.
+func run(ctx context.Context, listening func(plain, secure net.Addr, views []*responder.Server)) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -231,7 +231,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		"gate", certificate != nil && cfg.Ingress.Gate, "overlay", cfg.OverlayListen, "tunnel", cfg.TunnelListen,
 		"zone", cfg.Domain, "zoneMode", cfg.ZoneMode.String(), "upstreams", upstreams)
 	if listening != nil {
-		listening(plain.Addr(), secure)
+		listening(plain.Addr(), secure, views)
 	}
 	return tlsserve.Serve(ctx, handler, opts)
 }

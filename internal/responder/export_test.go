@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -88,51 +89,69 @@ func TestTheExportedRecordsNameTheViewAndTheTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer silent.Close()
+	type key struct {
+		body, view, transport, name string
+	}
 	for _, view := range []View{Overlay, Tunnel} {
-		t.Run(string(view), func(t *testing.T) {
-			want := map[string]int{}
-			records := exported(t, func() {
-				s := &Server{View: view, Addr: "127.0.0.1:0", Current: func() *Current { return current(true) },
-					Upstreams: []string{silent.LocalAddr().String()}, Timeout: 100 * time.Millisecond, Log: telemetry.Logger("test")}
-				if err := s.Listen(); err != nil {
-					t.Fatal(err)
+		for _, kill := range []string{"udp", "tcp"} {
+			t.Run(string(view)+"/"+kill, func(t *testing.T) {
+				want := map[key]int{
+					{"DNS query", string(view), "udp", "ci.qits.wohlben.eu."}:     1,
+					{"DNS query", string(view), "tcp", "mirror.qits.wohlben.eu."}: 1,
+					{"DNS socket stopped", string(view), kill, ""}:                1,
 				}
-				for network, addr := range map[string]string{"udp": s.UDPAddr(), "tcp": s.TCPAddr()} {
-					names := []string{"ci.qits.wohlben.eu."}
-					want["DNS query "+network]++
-					if view == Tunnel {
-						names = append(names, "example.org.") // forwarded to the silent upstream
-						want["DNS query: SERVFAIL, the upstream did not answer "+network]++
+				if view == Tunnel {
+					want[key{"DNS query: SERVFAIL, the upstream did not answer", "tunnel", "udp", "udp.example.org."}] = 1
+					want[key{"DNS query: SERVFAIL, the upstream did not answer", "tunnel", "tcp", "tcp.example.org."}] = 1
+				}
+				records := exported(t, func() {
+					s := &Server{View: view, Addr: "127.0.0.1:0", Current: func() *Current { return current(true) },
+						Upstreams: []string{silent.LocalAddr().String()}, Timeout: 100 * time.Millisecond, Log: telemetry.Logger("test")}
+					if err := s.Listen(); err != nil {
+						t.Fatal(err)
 					}
-					for _, name := range names {
+					queries := []struct {
+						network, addr, name string
+					}{
+						{"udp", s.UDPAddr(), "ci.qits.wohlben.eu."},
+						{"tcp", s.TCPAddr(), "mirror.qits.wohlben.eu."},
+					}
+					if view == Tunnel {
+						queries = append(queries,
+							struct{ network, addr, name string }{"udp", s.UDPAddr(), "udp.example.org."},
+							struct{ network, addr, name string }{"tcp", s.TCPAddr(), "tcp.example.org."},
+						)
+					}
+					for _, tc := range queries {
 						q := new(dns.Msg)
-						q.SetQuestion(name, dns.TypeA)
-						if _, _, err := (&dns.Client{Net: network, Timeout: 5 * time.Second}).Exchange(q, addr); err != nil {
+						q.SetQuestion(tc.name, dns.TypeA)
+						if _, _, err := (&dns.Client{Net: tc.network, Timeout: 5 * time.Second}).Exchange(q, tc.addr); err != nil {
 							t.Fatal(err)
 						}
 					}
-					want["DNS socket stopped "+network]++
+					// Only the killed socket goes away under its server; the other shuts down cleanly.
+					switch kill {
+					case "udp":
+						_ = s.udp.PacketConn.Close()
+						if err := s.tcp.ShutdownContext(context.Background()); err != nil {
+							t.Fatal(err)
+						}
+					case "tcp":
+						_ = s.tcp.Listener.Close()
+						if err := s.udp.ShutdownContext(context.Background()); err != nil {
+							t.Fatal(err)
+						}
+					}
+					s.serving.Wait()
+				})
+				got := map[key]int{}
+				for _, r := range records {
+					got[key{r.body, r.attrs["view"], r.attrs["network.transport"], r.attrs["name"]}]++
 				}
-				// The sockets go away under the servers.
-				_ = s.udp.PacketConn.Close()
-				_ = s.tcp.Listener.Close()
-				s.serving.Wait()
+				if !maps.Equal(got, want) {
+					t.Errorf("records:\n got %v\nwant %v", got, want)
+				}
 			})
-			got := map[string]int{}
-			for _, r := range records {
-				got[r.body+" "+r.attrs["network.transport"]]++
-				if r.attrs["view"] != string(view) {
-					t.Errorf("%s: view = %q, want %q", r.body, r.attrs["view"], view)
-				}
-			}
-			for k, n := range want {
-				if got[k] != n {
-					t.Errorf("%d records %q, want %d", got[k], k, n)
-				}
-			}
-			if len(got) != len(want) {
-				t.Errorf("records %v, want %v", got, want)
-			}
-		})
+		}
 	}
 }

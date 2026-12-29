@@ -10,12 +10,12 @@ require (
 	go.opentelemetry.io/proto/otlp v1.11.0
 	google.golang.org/protobuf v1.36.12
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
-	qits.wohlben.eu/qits-deployments-goservice-golden-masters v0.20261227.161215
-	qits.wohlben.eu/qits-events-golden-masters v0.20261226.133632
-	qits.wohlben.eu/qits-eventstream-golib v0.20261228.191845
+	qits.wohlben.eu/qits-deployments-goservice-golden-masters v0.20261229.10422
+	qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007
+	qits.wohlben.eu/qits-eventstream-golib v0.20261229.12019
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261228.175516
 	qits.wohlben.eu/qits-integrations-golib v0.20261228.192659
-	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261228.113244
+	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261228.194315
 )
 
 require (

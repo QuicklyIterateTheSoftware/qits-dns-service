@@ -34,7 +34,10 @@ type Addresses struct {
 	// MinAge is how long a lookup's outcome is good for: 0 looks every name
 	// up on every refresh.
 	MinAge time.Duration
-	Log    *slog.Logger
+	// Nodes, when set, supplies live cross-swarm IPv4 VIPs from nodes-control,
+	// preferred over local Docker DNS when present.
+	Nodes *Nodes
+	Log   *slog.Logger
 
 	mu    sync.RWMutex
 	state map[string]lookedUp
@@ -65,6 +68,9 @@ func (c *Addresses) First(name string) (string, bool) {
 
 // Refresh looks names up and forgets every other name.
 func (c *Addresses) Refresh(ctx context.Context, names []string) {
+	if c.Nodes != nil {
+		c.Nodes.Refresh(ctx)
+	}
 	lookup := c.Lookup
 	if lookup == nil {
 		network := cmp.Or(c.Network, "ip4")
@@ -76,11 +82,28 @@ func (c *Addresses) Refresh(ctx context.Context, names []string) {
 	c.mu.Lock()
 	state := make(map[string]lookedUp, len(names))
 	var due []string
+	var changed []struct {
+		name      string
+		addresses []netip.Addr
+	}
 	for _, n := range names {
 		if n == "" {
 			continue
 		}
 		s, seen := c.state[n]
+		if c.Nodes != nil {
+			if ip, ok := c.Nodes.Get(n); ok {
+				addrs := []netip.Addr{ip}
+				state[n] = lookedUp{at: now, addresses: addrs}
+				if !slices.Equal(s.addresses, addrs) {
+					changed = append(changed, struct {
+						name      string
+						addresses []netip.Addr
+					}{n, addrs})
+				}
+				continue
+			}
+		}
 		state[n] = s
 		if !seen || c.MinAge == 0 || now.Sub(s.at) >= c.MinAge {
 			due = append(due, n)
@@ -88,6 +111,11 @@ func (c *Addresses) Refresh(ctx context.Context, names []string) {
 	}
 	c.state = state
 	c.mu.Unlock()
+	if c.Log != nil {
+		for _, ch := range changed {
+			c.Log.Info("address looked up", "name", ch.name, "addresses", ch.addresses)
+		}
+	}
 	rank := func(n string) int {
 		switch s := state[n]; {
 		case len(s.addresses) > 0:

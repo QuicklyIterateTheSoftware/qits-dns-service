@@ -79,3 +79,23 @@ func TestTheNodeAddressIsQitsDNSOwnSetting(t *testing.T) {
 		t.Fatalf("neither: %q %q", c.NodeAddress, c.NodeAddressSetting)
 	}
 }
+
+func TestNodesControlURLDefaultsAndOverrides(t *testing.T) {
+	t.Setenv("QITS_DOMAIN", "Wohlben.EU.")
+	t.Setenv("QITS_ENVIRONMENT", "prod")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.NodesControlURL != "https://nodes.wohlben.eu" || c.NodesControlAlias != "prod-nodes-control:443" {
+		t.Fatalf("default: %q %q", c.NodesControlURL, c.NodesControlAlias)
+	}
+	t.Setenv("QITS_DNS_NODES_CONTROL_URL", "http://127.0.0.1:9090/")
+	if c, err := Load(); err != nil || c.NodesControlURL != "http://127.0.0.1:9090" || c.NodesControlAlias != "" {
+		t.Fatalf("explicit: %q %q %v", c.NodesControlURL, c.NodesControlAlias, err)
+	}
+	t.Setenv("QITS_DNS_NODES_CONTROL_URL", " ")
+	if c, err := Load(); err != nil || c.NodesControlURL != "" || c.NodesControlAlias != "" {
+		t.Fatalf("disabled: %q %q %v", c.NodesControlURL, c.NodesControlAlias, err)
+	}
+}

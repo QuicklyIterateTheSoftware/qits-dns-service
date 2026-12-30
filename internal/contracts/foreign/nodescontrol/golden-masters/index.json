@@ -1,0 +1,155 @@
+{
+  "formatVersion": 1,
+  "provider": "nodes-control",
+  "publishesRecorded": true,
+  "payloadsRecorded": true,
+  "states": [
+    {
+      "name": "no nodes, asked by an admin",
+      "slug": "no-nodes-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "no-nodes-asked-by-an-admin/listShares.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a service that was taken over, asked by an admin",
+      "slug": "a-service-that-was-taken-over-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listServices",
+          "method": "GET",
+          "path": "/nodes/api/services",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-service-that-was-taken-over-asked-by-an-admin/listServices.json",
+          "frozen": {
+            "ids": [
+              "$[*].id",
+              "$[*].requestedBy",
+              "$[*].result.requestedBy"
+            ],
+            "instants": [
+              "$[*].live.updatedAt",
+              "$[*].reportedAt",
+              "$[*].requestedAt",
+              "$[*].result.at",
+              "$[*].result.healthySince",
+              "$[*].result.requestedAt",
+              "$[*].stateSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a healthy service in a swarm that is away, asked by an admin",
+      "slug": "a-healthy-service-in-a-swarm-that-is-away-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "service": "00000000-0000-4000-8000-000000000001",
+        "swarm": "laptop"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listServices",
+          "method": "GET",
+          "path": "/nodes/api/services",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-healthy-service-in-a-swarm-that-is-away-asked-by-an-admin/listServices.json",
+          "frozen": {
+            "ids": [
+              "$[*].id",
+              "$[*].requestedBy",
+              "$[*].result.requestedBy"
+            ],
+            "instants": [
+              "$[*].live.updatedAt",
+              "$[*].reportedAt",
+              "$[*].requestedAt",
+              "$[*].result.at",
+              "$[*].result.healthySince",
+              "$[*].result.requestedAt",
+              "$[*].stateSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a shared network that a node uses, asked by an admin",
+      "slug": "a-shared-network-that-a-node-uses-asked-by-an-admin",
+      "params": {
+        "authorization": "Bearer contract-qits-admin",
+        "node": "laptop",
+        "other": "platform"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listShares",
+          "method": "GET",
+          "path": "/nodes/api/shares",
+          "headers": {
+            "Authorization": "{authorization}"
+          },
+          "status": 200,
+          "file": "a-shared-network-that-a-node-uses-asked-by-an-admin/listShares.json",
+          "frozen": {
+            "ids": [
+              "$.shares[*].node.id",
+              "$.shares[*].setBy",
+              "$.shares[*].uses[*].node.id",
+              "$.shares[*].uses[*].trial",
+              "$.shares[*].uses[*].requestedBy"
+            ],
+            "instants": [
+              "$.shares[*].setAt",
+              "$.shares[*].reportedAt",
+              "$.shares[*].uses[*].requestedAt",
+              "$.shares[*].uses[*].stateSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

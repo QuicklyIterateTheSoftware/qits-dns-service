@@ -65,6 +65,13 @@ type Config struct {
 	// DBRetryDeadline is how long a database call waits out a database that
 	// is not there yet (QITS_DNS_DB_RETRY_DEADLINE, default 15s).
 	DBRetryDeadline time.Duration
+	// NodesControlURL is the origin of nodes-control (QITS_DNS_NODES_CONTROL_URL,
+	// default https://nodes.<QITS_DOMAIN>; empty disables cross-swarm VIP lookup).
+	NodesControlURL string
+	// NodesControlAlias is the Docker wire alias (<env>-nodes-control:443) dialled
+	// first when NodesControlURL is the default platform URL, avoiding a circular
+	// DNS dependency on qits-dns itself.
+	NodesControlAlias string
 }
 
 // Ingress are the switches of direct ingress (qits-3260). They act only
@@ -108,6 +115,12 @@ func Load() (Config, error) {
 	}
 	if c.Domain == "" {
 		return c, fmt.Errorf("QITS_DOMAIN is empty: the service has no zone to answer for")
+	}
+	if v, ok := os.LookupEnv("QITS_DNS_NODES_CONTROL_URL"); ok {
+		c.NodesControlURL = strings.TrimRight(strings.TrimSpace(v), "/")
+	} else {
+		c.NodesControlURL = "https://nodes." + c.Domain
+		c.NodesControlAlias = env + "-nodes-control:443"
 	}
 	mode := strings.ToLower(get("QITS_DNS_ZONE_MODE", apigen.ShadowZoneModeShadow.String()))
 	var err error

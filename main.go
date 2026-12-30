@@ -24,6 +24,7 @@ import (
 	"qits.wohlben.eu/qits-dns-service/internal/engine"
 	"qits.wohlben.eu/qits-dns-service/internal/ingress"
 	"qits.wohlben.eu/qits-dns-service/internal/names"
+	"qits.wohlben.eu/qits-dns-service/internal/nodescontrol"
 	"qits.wohlben.eu/qits-dns-service/internal/projection"
 	"qits.wohlben.eu/qits-dns-service/internal/resolve"
 	"qits.wohlben.eu/qits-dns-service/internal/responder"
@@ -99,7 +100,14 @@ func run(ctx context.Context, listening func(plain, secure net.Addr, views []*re
 		return err
 	}
 
-	eng := &engine.Engine{Config: cfg, Log: log, VIPs: &resolve.Addresses{Log: log},
+	var nodesVIPs *resolve.Nodes
+	if cfg.NodesControlURL != "" {
+		nodesVIPs = &resolve.Nodes{
+			Source: nodescontrol.New(cfg.NodesControlURL, cfg.NodesControlAlias, tokens),
+			Log:    log,
+		}
+	}
+	eng := &engine.Engine{Config: cfg, Log: log, VIPs: &resolve.Addresses{Nodes: nodesVIPs, Log: log},
 		Hosts: &resolve.Addresses{Network: "ip", MinAge: 30 * time.Second, Log: log}}
 	proj := &projection.Projection{DB: pool, Log: log}
 	eng.Projection = proj

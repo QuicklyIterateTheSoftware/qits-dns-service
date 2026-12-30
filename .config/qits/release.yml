@@ -30,3 +30,5 @@ contracts:
     qits-deployments-goservice: { packages: [maven] }
     # The project events the projection reads (qits-5245).
     qits-projects-goservice: { packages: [maven] }
+    # Cross-swarm VIP resolution (qits-5344); of project nodes, whose own release verifies it.
+    nodes-control-goservice: { packages: [maven] }

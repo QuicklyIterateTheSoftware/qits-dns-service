@@ -61,11 +61,8 @@ var hostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // never a wildcard and never a label with an underscore, such as the
 // _acme-challenge records of the certificates.
 func ZoneName(domain, project string, n SourceName) (name, refused string) {
-	switch {
-	case strings.HasSuffix(n.Name, "."), n.Name == domain, strings.HasSuffix(n.Name, "."+domain):
+	if strings.HasSuffix(n.Name, ".") || n.Name == domain || strings.HasSuffix(n.Name, "."+domain) {
 		return "", "a full name: a source gives names relative to its own project"
-	case n.Name == Apex && project == NodeLabel:
-		return "", "node.<domain> is the node's own name"
 	}
 	name = project
 	if n.Name != Apex {
@@ -88,15 +85,11 @@ func ZoneName(domain, project string, n SourceName) (name, refused string) {
 	return name, ""
 }
 
-// FromSources is the model of the names the sources give, beside the node and
-// the apex, whose origin is this service's own setting
-// (QITS_DNS_NODE_ADDRESS). The source listed first wins a clash. environment
-// is the prefix of the service names, which gives a name its application.
+// FromSources is the model of the names the sources give. The source listed
+// first wins a clash. environment is the prefix of the service names, which
+// gives a name its application.
 func FromSources(domain, environment string, projects []ProjectSources) (*Model, Findings) {
-	names := map[string]Name{
-		NodeLabel: {Name: NodeLabel, Kind: KindNode, Exposure: apigen.ExposurePublic, Target: apigen.RecordTargetNode, Source: apigen.RecordSourcePlatform},
-		Apex:      {Name: Apex, Kind: KindApex, Exposure: apigen.ExposurePublic, Target: apigen.RecordTargetNode, Source: apigen.RecordSourcePlatform},
-	}
+	names := map[string]Name{}
 	owner := map[string]string{}
 	var out Findings
 	for _, p := range projects {
@@ -130,9 +123,6 @@ func FromSources(domain, environment string, projects []ProjectSources) (*Model,
 					}
 				case len(s.Addresses) > 0:
 					n.Target, n.Addresses = apigen.RecordTargetAddresses, s.Addresses
-				case s.CNAME == NodeLabel+"."+domain:
-					// The node's own name: its addresses, without a lookup.
-					n.Target = apigen.RecordTargetNode
 				default:
 					n.Target, n.CNAME = apigen.RecordTargetCname, s.CNAME
 				}

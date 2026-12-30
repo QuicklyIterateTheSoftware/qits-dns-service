@@ -28,27 +28,31 @@ func (s *states) reset() {
 
 const deployerPath = "/deployments/api/names"
 
-// estate is a small platform: the qits project, whose name source gives its
-// own domain, two private services and three public names. The
-// projection has read to the head of the log, both private services have VIPs,
-// and a zone pass has run against a zone that still holds a name the source
-// gave before, and qits-public's host as a private A.
+// estate is a small platform: the qits, nodes and public projects, whose name
+// sources give private services, a node's public address and a public CNAME.
+// The projection has read to the head of the log, both private services have
+// VIPs, and a zone pass has run against a zone that still holds a retired name
+// and retired node/apex records.
 func (s *states) estate() {
 	ctx := context.Background()
-	s.project(`[{"application":"qits-deployments-goservice","path":"` + deployerPath + `"}]`)
-	s.attempt("qits-deployments-goservice", deployerPath, []records.SourceName{
-		{Name: "@", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
+	s.projectFor("p-qits", "qits", `[{"application":"qits-deployments-goservice","path":"`+deployerPath+`"}]`)
+	s.projectFor("p-nodes", "nodes", `[{"application":"nodes-control","path":"/nodes/api/names"}]`)
+	s.projectFor("p-public", "public", `[{"application":"qits-deployments-goservice","path":"`+deployerPath+`"}]`)
+	s.attemptFor("qits", "qits-deployments-goservice", deployerPath, []records.SourceName{
 		{Name: "ci", Exposure: apigen.ExposurePrivate.String(), Service: "dev-qits-ci"},
 		{Name: "mirror", Exposure: apigen.ExposurePrivate.String(), Service: "dev-qits-mirror"},
-		{Name: "public", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
-		{Name: "idp", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
-		{Name: "registry", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
-	}, nil, "qits", "ci.qits", "idp.qits", "mirror.qits", "public.qits", "registry.qits", "retired.qits")
+	}, nil, "ci.qits", "mirror.qits", "retired.qits")
+	s.attemptFor("nodes", "nodes-control", "/nodes/api/names", []records.SourceName{
+		{Name: "public.box", Exposure: apigen.ExposurePublic.String(), Addresses: []string{"46.224.171.33"}},
+	}, nil, "public.box.nodes")
+	s.attemptFor("public", "qits-deployments-goservice", deployerPath, []records.SourceName{
+		{Name: "qits", Exposure: apigen.ExposurePublic.String(), CNAME: "public.box.nodes.wohlben.eu"},
+	}, nil, "qits.public")
 	s.env.VIPs["dev-qits-ci"] = "10.231.0.3"
 	s.env.VIPs["dev-qits-mirror"] = "10.231.0.9"
 	s.zone.Put("node", "A", apigen.ExposurePublic, "46.224.171.33")
+	s.zone.Put("@", "A", apigen.ExposurePublic, "46.224.171.33")
 	s.zone.Put("retired.qits", "A", apigen.ExposurePrivate, "100.96.0.1")
-	s.zone.Put("public.qits", "A", apigen.ExposurePrivate, "100.96.0.1")
 	s.serve(ctx)
 }
 
@@ -78,8 +82,12 @@ var at = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // project is the qits project, which lists sources.
 func (s *states) project(sources string) {
+	s.projectFor("p-qits", "qits", sources)
+}
+
+func (s *states) projectFor(id, slug, sources string) {
 	f := eventstream.Frame{ID: "00000000-0000-7000-8000-000000000001", Name: "ProjectCreated", OccurredAt: at,
-		Payload: `{"projectId":"p-qits","slug":"qits","supportsEnvironments":false,"names":` + sources + `}`}
+		Payload: `{"projectId":"` + id + `","slug":"` + slug + `","supportsEnvironments":false,"names":` + sources + `}`}
 	for _, handle := range []func(context.Context, eventstream.Frame) error{s.env.Projection.Project, s.env.Projection.ProjectSources} {
 		if err := handle(context.Background(), f); err != nil {
 			s.t.Fatal(err)
@@ -88,11 +96,15 @@ func (s *states) project(sources string) {
 }
 
 func (s *states) attempt(application, path string, list []records.SourceName, failure error, given ...string) {
+	s.attemptFor("qits", application, path, list, failure, given...)
+}
+
+func (s *states) attemptFor(project, application, path string, list []records.SourceName, failure error, given ...string) {
 	asked := at
 	if failure != nil {
 		asked = at.Add(time.Minute)
 	}
-	if err := s.env.Projection.StoreAttempt(context.Background(), projection.Attempt{Project: "qits",
+	if err := s.env.Projection.StoreAttempt(context.Background(), projection.Attempt{Project: project,
 		Source: projection.Source{Application: application, Path: path}, Asked: asked, Names: list, Given: given, Err: failure}); err != nil {
 		s.t.Fatal(err)
 	}

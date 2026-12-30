@@ -89,6 +89,18 @@ func schema(t *testing.T, migrate bool) string {
 		if _, err := pool.Exec(ctx, "update dns_state set reached_head_at = now()"); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := pool.Exec(ctx, `insert into dns_project (slug, project_id, present, supports_environments, event_id, occurred_at)
+			values ('nodes', 'p-nodes', true, false, 'e-1', now())`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `insert into dns_project_sources (slug, project_id, sources, event_id, occurred_at)
+			values ('nodes', 'p-nodes', '[{"application":"nodes-control","path":"/nodes/api/names"}]', 'e-1', now())`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `insert into dns_source_list (project, application, path, names, asked_at, tried_at)
+			values ('nodes', 'nodes-control', '/nodes/api/names', '[{"name":"public.box","exposure":"public","addresses":["`+node+`"]}]', now(), now())`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return url
 }
@@ -116,7 +128,6 @@ func environment(t *testing.T) *testkit.Idp {
 		"QITS_DNS_UPSTREAM":               "127.0.0.1:1",
 		"QITS_DNS_HETZNER_API_URL":        "http://127.0.0.1:1/hetzner/v1/",
 		"QITS_DNS_NODES_CONTROL_URL":      "",
-		"QITS_DNS_NODE_ADDRESS":           node,
 		"QITS_TLS_CERT_FILE":              "",
 		"QITS_TLS_KEY_FILE":               "",
 		"QITS_SERVED_HOSTS":               "",
@@ -383,7 +394,7 @@ func TestTheDNSPortsAnswerWithoutACredential(t *testing.T) {
 	for _, v := range views {
 		for network, addr := range map[string]string{"udp": v.UDPAddr(), "tcp": v.TCPAddr()} {
 			q := new(dns.Msg)
-			q.SetQuestion("node."+domain+".", dns.TypeA)
+			q.SetQuestion("public.box.nodes."+domain+".", dns.TypeA)
 			res, _, err := (&dns.Client{Net: network, Timeout: 5 * time.Second}).Exchange(q, addr)
 			if err != nil {
 				t.Fatalf("%s %s: %v", v.View, network, err)

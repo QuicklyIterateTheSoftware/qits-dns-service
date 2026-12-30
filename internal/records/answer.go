@@ -10,8 +10,6 @@ import (
 
 // Lookups are what answers need besides the model.
 type Lookups struct {
-	// Node are the node's addresses.
-	Node []netip.Addr
 	// VIP is a service's address on the private network, by its wire alias.
 	VIP func(alias string) (string, bool)
 	// Host are the addresses of a name this model does not hold: a CNAME's
@@ -56,8 +54,6 @@ func (m *Model) Resolve(n Name, l Lookups) (addresses []netip.Addr, service bool
 			if l.Host != nil {
 				addresses, _ = l.Host(n.CNAME)
 			}
-		default:
-			addresses = l.Node
 		}
 		if len(addresses) == 0 {
 			return nil, false, ErrUnknown

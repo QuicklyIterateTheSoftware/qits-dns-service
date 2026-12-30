@@ -1,7 +1,7 @@
 // Package records is the record model (qits-3256 D3): one row per name, with
 // the class that decides every answer in the zone and in both views. The
 // names come from the name sources that each project's wrapper lists
-// (qits-4994), beside the node and the apex, which are this service's own.
+// (qits-4994).
 package records
 
 import (
@@ -14,17 +14,12 @@ import (
 
 // The kinds of name.
 const (
-	KindNode = "node"
-	KindApex = "apex"
 	KindDoor = "door"
 	KindHost = "host"
 )
 
-// NodeLabel is the node's fixed label, node.<domain>: what every public
-// CNAME points at.
-const NodeLabel = "node"
-
-// Apex is the zone apex as Hetzner spells it.
+// Apex is the zone apex as Hetzner spells it, and a project's own domain in a
+// name source.
 const Apex = "@"
 
 // PlatformProject is the platform's own project. Its names reach everything
@@ -46,16 +41,15 @@ type Name struct {
 	// Alias is <env>-<application>, the service's wire alias; "" for a name
 	// no application stands behind.
 	Alias string
-	// Target is what the name answers: the node's public addresses, the
-	// service's own VIP, the addresses the source stated, or whatever another
-	// name answers.
+	// Target is what the name answers: the service's own VIP, the addresses the
+	// source stated, or whatever another name answers.
 	Target apigen.RecordTarget
 	// Addresses are the literals of the target addresses.
 	Addresses []string
 	// CNAME is the full name of the target cname, without the trailing dot.
 	CNAME string
-	// Source is where the row comes from: this service's own setting (the node
-	// and the apex), or a name source that the project's wrapper lists.
+	// Source is where the row comes from: a name source that the project's
+	// wrapper lists.
 	Source apigen.RecordSource
 }
 

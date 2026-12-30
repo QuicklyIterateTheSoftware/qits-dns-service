@@ -17,14 +17,12 @@ import (
 // Input is what one pass reads, behind one seam so a test pins it.
 type Input struct {
 	// Authoritative is false until the projection has read to the head of
-	// the log once: then a seed pass writes only the node and the apex.
+	// the log once: before that nothing is written or deleted.
 	Authoritative bool
 	// Model are the names; Given the names a source ever gave, relative to
 	// the zone: no other name's record is ever deleted.
 	Model *records.Model
 	Given map[string]bool
-	// NodeAddress is the node address setting, unparsed.
-	NodeAddress []string
 	// VIP is a wire alias's service VIP, false while unknown.
 	VIP func(alias string) (string, bool)
 	// Host are the addresses of a CNAME's target outside Model.
@@ -78,6 +76,9 @@ type Reconciler struct {
 	// (default 5 s); Interval is the backstop (default 10 min).
 	Debounce time.Duration
 	Interval time.Duration
+	// RetryPause is the first pause between two tries of a create in a type
+	// switch's gap (default 250 ms).
+	RetryPause time.Duration
 
 	once       sync.Once
 	requests   chan struct{}
@@ -86,7 +87,6 @@ type Reconciler struct {
 	last       Report
 	notes      map[string]string
 	collisions map[string]bool
-	invalid    map[string]bool
 	// made are the changes write passes made, and when (contested).
 	made map[string]time.Time
 }
@@ -96,7 +96,6 @@ func (r *Reconciler) init() {
 		r.requests = make(chan struct{}, 1)
 		r.notes = map[string]string{}
 		r.collisions = map[string]bool{}
-		r.invalid = map[string]bool{}
 		r.made = map[string]time.Time{}
 		if r.Log == nil {
 			r.Log = slog.Default()
@@ -106,6 +105,9 @@ func (r *Reconciler) init() {
 		}
 		if r.Interval <= 0 {
 			r.Interval = 10 * time.Minute
+		}
+		if r.RetryPause <= 0 {
+			r.RetryPause = 250 * time.Millisecond
 		}
 	})
 }
@@ -183,38 +185,16 @@ func (r *Reconciler) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	node := NodeAddresses(in.NodeAddress, r.warnInvalid)
 	if !in.Authoritative {
-		return r.seed(ctx, in, node)
-	}
-	r.forget("seed")
-	if node == nil {
-		r.note("public", "zone records: no node address is configured (QITS_DNS_NODE_ADDRESS); no public record is written and none deleted")
-	} else {
-		r.forget("public")
-	}
-	zone, err := r.zone(ctx)
-	if err != nil {
-		return err
-	}
-	return r.apply(ctx, zone, MakePlan(in.Model, Inputs{Node: node, VIP: in.VIP, Host: in.Host}), in.Given, false)
-}
-
-// seed is the seed pass (qits-2293): before the projection has read to the
-// head of the log, only the node and the apex are created or set. Nothing is
-// deleted and no type switched.
-func (r *Reconciler) seed(ctx context.Context, in Input, node []string) error {
-	if node == nil {
-		r.Log.Debug("zone records wait for the projection to read to the head of the log")
+		r.note("seed", "zone records: the projection has not read to the head of the log yet; nothing is written or deleted")
 		return nil
 	}
-	r.note("seed", "zone records: the projection has not read to the head of the log yet; a seed pass writes only the node and the apex, and deletes nothing")
+	r.forget("seed")
 	zone, err := r.zone(ctx)
 	if err != nil {
 		return err
 	}
-	own, _ := records.FromSources(in.Model.Domain, "", nil)
-	return r.apply(ctx, zone, MakePlan(own, Inputs{Node: node}), nil, true)
+	return r.apply(ctx, zone, MakePlan(in.Model, Inputs{VIP: in.VIP, Host: in.Host}), in.Given, false)
 }
 
 func (r *Reconciler) zone(ctx context.Context) (*recorder, error) {
@@ -240,26 +220,31 @@ const (
 // apply converges the owned RRSets on plan.
 //
 // Order is the safety. Every lookup comes before any write, so a pass that
-// cannot list or read the zone writes and deletes nothing. Then the node
-// record, the private hosts, the CNAMEs (only once the node is in place,
-// deepest name first) and the apex. Deletes come only after every create and
-// set, and a stale record is one whose (name, type) nothing wants.
+// cannot list or read the zone writes and deletes nothing. Then the address
+// records (services and stated addresses, so any CNAME target is in place
+// first), then the CNAMEs (deepest name first). Deletes come only after every
+// create and set, and a stale record is one whose (name, type) nothing wants.
+// A stale name that an owned CNAME pointed at when the pass began stays until
+// a later pass, whatever became of the CNAME: a failed switch still needs it.
 //
-// A type switch at one name (an application that turned from private to
-// public or back) is a delete and a create back to back in the same pass:
-// Hetzner refuses a CNAME beside an A, and the zone's negative TTL is an hour,
-// so the gap is never split across passes.
+// A type switch at one name (an application that turned from CNAME to A or
+// back) is a delete and a create back to back in the same pass: Hetzner
+// refuses a CNAME beside an A, and the zone's negative TTL is an hour, so the
+// gap is never split across passes, and a create that fails in it is tried
+// again at once.
 //
 // A name that holds an unlabelled record of a conflicting type, one a person
-// made, is skipped with one WARN.
+// made, is skipped with one WARN. At a public name every address record of a
+// person conflicts: an AAAA beside their A would split the name.
 //
-// Only a name that a source gave before (given) is ever removed, beside a
-// stale record of the node or the apex. The zone's label does not say who
+// Only a name that a source gave before (given) is ever removed, beside the
+// retired own records ("node" and "@"). The zone's label does not say who
 // wrote a record: the bootstrap uses it too, for names that it needs before
 // any source gives them. From the first list that has such a name on, the
 // source owns it.
 //
-// A seed pass makes only the creates and sets.
+// A seed pass makes only the creates and sets, and leaves every name alone
+// that holds a private record: it does not know yet which names are private.
 func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, given map[string]bool, seed bool) error {
 	// ---- reads: all of them, before any write ----
 	owned, err := zone.Owned(ctx)
@@ -280,13 +265,18 @@ func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, given
 	looked := map[string]*RRSet{}
 	lookedUp := map[string]bool{}
 	hand := map[string][]RRSet{}
+	targets := cnameTargets(owned, plan.Domain)
 	for _, w := range plan.Wants() {
 		there := actual[w.Name]
 		if _, ok := there[w.Type]; ok {
 			continue
 		}
 		var found []RRSet
-		for _, typ := range conflicting(w.Type, true) {
+		clashing := conflicting(w.Type, true)
+		if w.Exposure == apigen.ExposurePublic && w.Name != records.Apex {
+			clashing = Types
+		}
+		for _, typ := range clashing {
 			if _, ok := there[typ]; ok {
 				continue
 			}
@@ -309,28 +299,15 @@ func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, given
 	}
 
 	// ---- writes, in order ----
-	p := &pass{r: r, zone: zone, actual: actual, hand: hand, seed: seed, outcomes: map[string]outcome{}}
-	nodeInPlace := len(plan.Node) > 0
-	for _, w := range plan.Node {
-		if p.put(ctx, w) != inPlace {
-			nodeInPlace = false
-		}
-	}
-	for _, w := range plan.Privates {
+	p := &pass{r: r, zone: zone, actual: actual, hand: hand, seed: seed, outcomes: map[string]outcome{}, switched: map[string]bool{}}
+	for _, w := range plan.Addresses {
 		p.put(ctx, w)
 	}
-	if nodeInPlace {
-		deepest := slices.Clone(plan.CNAMEs)
-		slices.SortStableFunc(deepest, func(a, b Want) int {
-			return cmp.Or(cmp.Compare(depth(b.Name), depth(a.Name)), cmp.Compare(a.Name, b.Name))
-		})
-		for _, w := range deepest {
-			p.put(ctx, w)
-		}
-	} else if len(plan.CNAMEs) > 0 && len(plan.Node) > 0 {
-		r.Log.Warn("zone records: node record node.<domain> is not in place; no CNAME is written this pass")
-	}
-	for _, w := range slices.Concat(plan.Others, plan.Apex) {
+	deepest := slices.Clone(plan.CNAMEs)
+	slices.SortStableFunc(deepest, func(a, b Want) int {
+		return cmp.Or(cmp.Compare(depth(b.Name), depth(a.Name)), cmp.Compare(a.Name, b.Name))
+	})
+	for _, w := range deepest {
 		p.put(ctx, w)
 	}
 	if seed {
@@ -357,11 +334,17 @@ func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, given
 				continue
 			}
 			if wanted[name] && p.conflictsWithWant(name, typ, plan) {
-				// A type switch this pass did not make (the node was not in place,
-				// or the switch's delete failed): the old record still answers.
+				// A type switch this pass did not make (its delete failed): the
+				// old record still answers.
 				continue
 			}
-			if !given[name] && name != records.NodeLabel && name != records.Apex {
+			if targets[name] {
+				r.note("target "+name, "zone records: "+name+" is no longer wanted and stays for now, because an owned CNAME pointed at it when this pass began; a later pass deletes it")
+				continue
+			}
+			// "node" and "@" were qits-dns's own records before qits-4989 and were
+			// never in dns_given_name; delete them if still in the zone.
+			if !given[name] && name != "node" && name != records.Apex {
 				zone.report.Kept = append(zone.report.Kept, Change{Name: name, Type: typ, Values: rr.Values, Exposure: rr.Exposure(), TTL: rr.TTL})
 				continue
 			}
@@ -373,12 +356,8 @@ func (r *Reconciler) apply(ctx context.Context, zone *recorder, plan Plan, given
 			for other := range wanted {
 				covering = covering || strings.HasSuffix(other, "."+name)
 			}
-			if covering {
+			if covering && !p.allInPlaceBelow(base, plan) {
 				// Anything that may still be what answers below it.
-				if !plan.PublicActive || !nodeInPlace || !p.allInPlaceBelow(base, plan) {
-					continue
-				}
-			} else if rr.Exposure() == apigen.ExposurePublic && !plan.PublicActive {
 				continue
 			}
 			p.delete(ctx, name, typ)
@@ -484,12 +463,14 @@ type pass struct {
 	hand     map[string][]RRSet
 	seed     bool
 	outcomes map[string]outcome
+	// switched are the names whose old record this pass deleted for a type
+	// switch: a create that fails there leaves a name with no record.
+	switched map[string]bool
 }
 
 func (p *pass) put(ctx context.Context, w Want) outcome {
 	o := p.write(ctx, w)
-	// A name with two types (the node's A and AAAA) is in place only when
-	// both are.
+	// A name with two types (A and AAAA) is in place only when both are.
 	if prev, ok := p.outcomes[w.Name]; !ok || prev != failed {
 		p.outcomes[w.Name] = o
 	}
@@ -498,6 +479,14 @@ func (p *pass) put(ctx context.Context, w Want) outcome {
 
 func (p *pass) write(ctx context.Context, w Want) outcome {
 	there := p.actual[w.Name]
+	if p.seed {
+		for _, rr := range there {
+			if privateRecord(rr, w.Values) {
+				p.r.Log.Debug("zone record waits for the full pass: the name holds a private record", "name", w.Name, "type", w.Type, "private", rr.Type)
+				return handMade
+			}
+		}
+	}
 	if existing, ok := there[w.Type]; ok {
 		if err := p.update(ctx, w, existing); err != nil {
 			p.r.Log.Warn("zone record was not written, retried on the next trigger", "name", w.Name, "type", w.Type, "error", err)
@@ -520,14 +509,25 @@ func (p *pass) write(ctx context.Context, w Want) outcome {
 		p.r.Log.Debug("zone record waits for the full pass: switching its type is not a seed write", "name", w.Name, "type", w.Type, "from", old)
 		return handMade
 	}
+	if len(old) > 0 && (ctx.Err() != nil || p.outcomes[w.Name] == failed) {
+		// Never open the gap in a pass that is ending, nor for the AAAA when the
+		// delete for the A failed: the old record answers both families.
+		return failed
+	}
 	for _, other := range old {
 		if err := p.zone.Delete(ctx, w.Name, other); err != nil {
 			p.r.Log.Warn("zone record was not written, retried on the next trigger", "name", w.Name, "type", w.Type, "error", err)
 			return failed
 		}
 		delete(there, other)
+		p.switched[w.Name] = true
 	}
-	if err := p.zone.Create(ctx, w.Name, w.Type, w.Values, w.Exposure); err != nil {
+	if err := p.create(ctx, w); err != nil {
+		if p.switched[w.Name] {
+			p.r.Log.Error("zone record is missing: the name's old record was deleted to switch its type, and the new one could not be created; retried on the next trigger",
+				"name", w.Name, "type", w.Type, "error", err)
+			return failed
+		}
 		p.r.Log.Warn("zone record was not written, retried on the next trigger", "name", w.Name, "type", w.Type, "error", err)
 		return failed
 	}
@@ -539,6 +539,27 @@ func (p *pass) write(ctx context.Context, w Want) outcome {
 		}
 	}
 	return inPlace
+}
+
+// createAttempts is how often a create in a type switch's gap is tried.
+const createAttempts = 4
+
+// create creates w. In the gap of a type switch a failure is tried again at
+// once, after RetryPause and then twice as long each time, until ctx ends.
+func (p *pass) create(ctx context.Context, w Want) error {
+	pause := p.r.RetryPause
+	for attempt := 1; ; attempt++ {
+		err := p.zone.Create(ctx, w.Name, w.Type, w.Values, w.Exposure)
+		if err == nil || !p.switched[w.Name] || attempt == createAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pause):
+		}
+		pause *= 2
+	}
 }
 
 func (p *pass) update(ctx context.Context, w Want, existing RRSet) error {
@@ -618,16 +639,6 @@ func (r *Reconciler) warnOnce(name, msg string, args ...any) {
 	r.mu.Unlock()
 	if !seen {
 		r.Log.Warn(msg, args...)
-	}
-}
-
-func (r *Reconciler) warnInvalid(v string) {
-	r.mu.Lock()
-	seen := r.invalid[v]
-	r.invalid[v] = true
-	r.mu.Unlock()
-	if !seen {
-		r.Log.Warn("zone records: a node address is not an IPv4 or IPv6 literal and is ignored", "value", v)
 	}
 }
 

@@ -50,12 +50,6 @@ certificate_reload: memory
 # THE RESOLVER (qits-3256 B1): this service is never handed --dns, since it is the resolver.
 dns_resolver: true
 
-# The node address the zone and the answers name is the setting QITS_DNS_NODE_ADDRESS of qits-dns
-# itself (`qits deployments settings set --application qits-dns --environment dev --key
-# QITS_DNS_NODE_ADDRESS`, the value on stdin). No default: without it no public record is written
-# and public names are SERVFAIL. Its old name QITS_EDGE_DNS_NODE_ADDRESS is read for one release
-# when the new one is empty (qits-3261).
-
 # The service's own database (the projection), the eventstream outbox's
 # database (the catch-up rows of its three listeners), and its own idp service client.
 resources: postgresql:db, postgresql:eventstream:qits_dns_eventstream, idp:client

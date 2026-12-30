@@ -84,10 +84,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr, views []*re
 	}
 	defer shutdown(context.Background())
 	log := telemetry.Logger("qits-dns-service")
-	if cfg.NodeAddressSetting == config.OldNodeAddressKey {
-		log.Warn("the node address is read from its old setting; set "+config.NodeAddressKey+" on qits-dns and delete "+config.OldNodeAddressKey+": the next release reads only the new name",
-			"setting", config.OldNodeAddressKey)
-	}
 	slog.SetDefault(log)
 
 	pool, err := db.OpenFromEnv(ctx)

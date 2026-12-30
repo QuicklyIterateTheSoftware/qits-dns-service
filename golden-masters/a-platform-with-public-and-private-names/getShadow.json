@@ -19,42 +19,18 @@
         "exposure": "private"
       },
       {
-        "name": "idp.qits",
-        "type": "CNAME",
-        "values": [
-          "node.wohlben.eu."
-        ],
-        "exposure": "public"
-      },
-      {
-        "name": "public.qits",
-        "type": "CNAME",
-        "values": [
-          "node.wohlben.eu."
-        ],
-        "exposure": "public"
-      },
-      {
-        "name": "registry.qits",
-        "type": "CNAME",
-        "values": [
-          "node.wohlben.eu."
-        ],
-        "exposure": "public"
-      },
-      {
-        "name": "qits",
-        "type": "CNAME",
-        "values": [
-          "node.wohlben.eu."
-        ],
-        "exposure": "public"
-      },
-      {
-        "name": "@",
+        "name": "public.box.nodes",
         "type": "A",
         "values": [
           "46.224.171.33"
+        ],
+        "exposure": "public"
+      },
+      {
+        "name": "qits.public",
+        "type": "CNAME",
+        "values": [
+          "public.box.nodes.wohlben.eu."
         ],
         "exposure": "public"
       }
@@ -62,7 +38,11 @@
     "set": [],
     "delete": [
       {
-        "name": "public.qits",
+        "name": "@",
+        "type": "A"
+      },
+      {
+        "name": "node",
         "type": "A"
       },
       {
@@ -76,6 +56,38 @@
   "names": {
     "projects": [
       {
+        "project": "nodes",
+        "known": true,
+        "sources": [
+          {
+            "application": "nodes-control",
+            "path": "/nodes/api/names",
+            "listed": true,
+            "names": 1,
+            "readAt": "2026-01-01T00:00:00Z",
+            "triedAt": "2026-01-01T00:00:00Z",
+            "error": null
+          }
+        ],
+        "ignored": []
+      },
+      {
+        "project": "public",
+        "known": true,
+        "sources": [
+          {
+            "application": "qits-deployments-goservice",
+            "path": "/deployments/api/names",
+            "listed": true,
+            "names": 1,
+            "readAt": "2026-01-01T00:00:00Z",
+            "triedAt": "2026-01-01T00:00:00Z",
+            "error": null
+          }
+        ],
+        "ignored": []
+      },
+      {
         "project": "qits",
         "known": true,
         "sources": [
@@ -83,7 +95,7 @@
             "application": "qits-deployments-goservice",
             "path": "/deployments/api/names",
             "listed": true,
-            "names": 6,
+            "names": 2,
             "readAt": "2026-01-01T00:00:00Z",
             "triedAt": "2026-01-01T00:00:00Z",
             "error": null

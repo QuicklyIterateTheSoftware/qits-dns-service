@@ -8,9 +8,8 @@ info:
   title: qits-dns
   version: "1"
   description: >-
-    The platform's DNS records: every composed name with its answers in the public zone and in
-    the two views (overlay, port 53; tunnel, port 5300), and the shadow report. Every
-    private name answers its service, every public one the node.
+    The platform's DNS records: every name with its answers in the public zone and in
+    the two views (overlay, port 53; tunnel, port 5300), and the shadow report.
 components:
   securitySchemes:
     bearer:
@@ -26,7 +25,7 @@ components:
       properties:
         name:
           type: string
-          description: Relative to the zone; "@" is the apex
+          description: Relative to the zone
         fqdn:
           type: string
         exposure:
@@ -38,14 +37,14 @@ components:
           description: The application whose service the name answers; null for every other target
         target:
           type: string
-          enum: [node, service, addresses, cname]
+          enum: [service, addresses, cname]
           description: >-
-            node, the node's public addresses; service, the service's VIP; addresses, the ones the
-            name source states; cname, whatever another name answers
+            service, the service's VIP; addresses, the ones the name source states; cname, whatever
+            another name answers
         source:
           type: string
-          enum: [platform, source]
-          description: platform, qits-dns's own setting, for the node and the apex; source, a name source
+          enum: [source]
+          description: source, a name source
         answers:
           $ref: "#/components/schemas/Answers"
     Answers:
@@ -210,8 +209,7 @@ x-qits-action-groups:
   dns:
     summary: "The platform's DNS records in qits-dns: every name with what it answers in the public zone and in its two views, and the shadow report of what it would change."
     notes:
-      - "The views: overlay (port 53) answers containers on qits-private; tunnel (port 5300) answers WireGuard peers through 100.96.0.1. The name sources that a project's wrapper lists give its names, and each says what its name answers: a service's own address, the node, stated addresses or another name."
-      - "qits-dns is a private app: on a workstation it answers through `qits network-access up`."
+      - "The views: overlay (port 53) answers containers on qits-private; tunnel (port 5300) answers WireGuard peers. The name sources that a project's wrapper lists give its names, and each says what its name answers: a service's own address, stated addresses or another name."
 x-qits-subtrees:
   /dns/q/:
     get:
@@ -225,7 +223,7 @@ paths:
       x-qits-action:
         version: 1
         command: dns records
-        summary: "List every name qits-dns knows, sorted by name: its exposure, environment and application, its target (node, service, addresses or cname) and where that came from (platform or source), and what it answers in the public zone, the tunnel view and the overlay view."
+        summary: "List every name qits-dns knows, sorted by name: its exposure, environment and application, its target (service, addresses or cname) and where that came from (source), and what it answers in the public zone, the tunnel view and the overlay view."
         notes:
           - "An answer is \"A <address>[,...]\", \"CNAME <name>\", or an rcode (SERVFAIL until the service has read its events once). An empty zone answer means nothing is written for the name."
           - "HTTP 503: the service has not read its projection yet; try again shortly."

@@ -202,8 +202,7 @@ func Database(t testing.TB) *db.Pool {
 
 // Config is a test service's configuration.
 func Config() config.Config {
-	return config.Config{Domain: "wohlben.eu", Environment: "dev", ZoneMode: apigen.ShadowZoneModeShadow,
-		NodeAddress: []string{"46.224.171.33"}, NodeAddressSetting: config.NodeAddressKey}
+	return config.Config{Domain: "wohlben.eu", Environment: "dev", ZoneMode: apigen.ShadowZoneModeShadow}
 }
 
 // Env is a running service.

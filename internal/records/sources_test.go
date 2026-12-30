@@ -30,7 +30,7 @@ func TestASourceNamesOnlyThingsUnderItsProject(t *testing.T) {
 	for _, n := range m.Names {
 		got = append(got, n.FQDN+"="+n.Alias)
 	}
-	want := []string{"wohlben.eu=", "acme.wohlben.eu=dev-landing", "api.dev.acme.wohlben.eu=dev-api", "node.wohlben.eu=", "qits.acme.wohlben.eu=dev-q", "x.node.wohlben.eu=dev-x"}
+	want := []string{"acme.wohlben.eu=dev-landing", "api.dev.acme.wohlben.eu=dev-api", "node.wohlben.eu=dev-evil", "qits.acme.wohlben.eu=dev-q", "x.node.wohlben.eu=dev-x"}
 	if len(got) != len(want) {
 		t.Fatal(got)
 	}
@@ -39,11 +39,14 @@ func TestASourceNamesOnlyThingsUnderItsProject(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	if len(f.Refused) != 9 || len(f.Clashes) != 0 {
+	if len(f.Refused) != 8 || len(f.Clashes) != 0 {
 		t.Fatalf("%+v", f)
 	}
-	if n, _ := m.Lookup("node.wohlben.eu"); n.Target != apigen.RecordTargetNode || n.Source != apigen.RecordSourcePlatform {
+	if n, _ := m.Lookup("node.wohlben.eu"); n.Target != apigen.RecordTargetService || n.Source != apigen.RecordSourceSource || n.Kind != KindDoor {
 		t.Fatalf("%+v", n)
+	}
+	if _, ok := m.Lookup("wohlben.eu"); ok {
+		t.Fatal("apex should not be published")
 	}
 	if n, _ := m.Lookup("api.dev.acme.wohlben.eu"); n.Application != "api" || n.Environment != "dev" {
 		t.Fatalf("%+v", n)
@@ -74,12 +77,12 @@ func TestACNAMEIsFollowedToAddresses(t *testing.T) {
 		long = append(long, cname("long-"+string(c), "long-"+string(c+1)+".acme.wohlben.eu"))
 	}
 	m, _ := from(ProjectSources{"acme", []SourceList{source("s", append(long,
-		cname("node", "node.wohlben.eu"), cname("apex", "wohlben.eu"), cname("service", "db.other.wohlben.eu"), cname("two", "service.acme.wohlben.eu"),
+		cname("ingress", "public.box.nodes.wohlben.eu"), cname("service", "db.other.wohlben.eu"), cname("two", "service.acme.wohlben.eu"),
 		cname("out", "www.example.org"), cname("gone", "gone.example.org"), cname("nobody", "nobody.wohlben.eu"),
 		cname("self", "self.acme.wohlben.eu"), cname("ping", "pong.acme.wohlben.eu"), cname("pong", "ping.acme.wohlben.eu"))...)}},
+		ProjectSources{"nodes", []SourceList{source("s", SourceName{Name: "public.box", Exposure: apigen.ExposurePublic.String(), Addresses: []string{"46.224.171.33"}})}},
 		ProjectSources{"other", []SourceList{source("s", svc("db", "dev-db"), svc("down", "dev-down"))}})
-	l := Lookups{Node: []netip.Addr{netip.MustParseAddr("46.224.171.33")},
-		VIP: func(a string) (string, bool) { return "10.0.0.7", a == "dev-db" }}
+	l := Lookups{VIP: func(a string) (string, bool) { return "10.0.0.7", a == "dev-db" }}
 	l.Host = func(n string) ([]netip.Addr, bool) {
 		if n == "www.example.org" {
 			return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, true
@@ -87,7 +90,7 @@ func TestACNAMEIsFollowedToAddresses(t *testing.T) {
 		return nil, false
 	}
 	for name, want := range map[string]string{
-		"node.acme": "46.224.171.33", "apex.acme": "46.224.171.33", "service.acme": "10.0.0.7 service", "two.acme": "10.0.0.7 service", "out.acme": "192.0.2.1",
+		"ingress.acme": "46.224.171.33", "service.acme": "10.0.0.7 service", "two.acme": "10.0.0.7 service", "out.acme": "192.0.2.1",
 	} {
 		n, _ := m.Lookup(name + ".wohlben.eu")
 		a, service, err := m.Resolve(n, l)
@@ -109,10 +112,6 @@ func TestACNAMEIsFollowedToAddresses(t *testing.T) {
 		if a, _, err := m.Resolve(n, l); !errors.Is(err, want) || a != nil {
 			t.Errorf("%s: %v %v", name, a, err)
 		}
-	}
-	// The node's own name is the target node: no lookup.
-	if n, _ := m.Lookup("node.acme.wohlben.eu"); n.Target != apigen.RecordTargetNode || n.CNAME != "" {
-		t.Errorf("%+v", n)
 	}
 	aliases, hosts := m.Needs()
 	if len(aliases) != 2 || len(hosts) != 4 { // dev-db, dev-down; gone, nobody, www, and long-l

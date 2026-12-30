@@ -55,8 +55,6 @@ func start(t *testing.T) *platform {
 	t.Cleanup(srv.Close)
 	p.reader = &names.Reader{Projection: p.env.Projection, Domain: "wohlben.eu", Environment: "dev", Log: testkit.Logger(),
 		Base: func(app string) string { return srv.URL + "/" + app }}
-	p.zone.Put("node", "A", apigen.ExposurePublic, "46.224.171.33")
-	p.zone.Put("@", "A", apigen.ExposurePublic, "46.224.171.33")
 	return p
 }
 
@@ -147,11 +145,11 @@ var live = [][2]string{{"certificates", "qits-certificates-goservice"}, {"databa
 // The switch on the live platform: the zone holds what the version before
 // wrote, the deployer lists the same names, and no record is written, set or
 // deleted. Then the source is away and the service starts again: every name
-// keeps its answers in the zone and both views, the node and the apex too.
+// keeps its answers in the zone and both views.
 func TestTheSwitchChangesNothingAndASourceThatIsAwayTakesNothingAway(t *testing.T) {
 	p := start(t)
 	var entries []entry
-	want := map[string]string{"wohlben.eu": "A 46.224.171.33", "node.wohlben.eu": "A 46.224.171.33", "public.qits.wohlben.eu": "A 46.224.171.33"}
+	want := map[string]string{"ingress.qits.wohlben.eu": "A 46.224.171.33", "public.qits.wohlben.eu": "A 46.224.171.33"}
 	for i, l := range live {
 		ip := fmt.Sprintf("10.231.0.%d", i+10)
 		p.env.VIPs["dev-"+l[1]] = ip
@@ -163,8 +161,12 @@ func TestTheSwitchChangesNothingAndASourceThatIsAwayTakesNothingAway(t *testing.
 		want[name+".wohlben.eu"] = "A " + ip
 		p.zone.Put(name, "A", apigen.ExposurePrivate, ip)
 	}
-	entries = append(entries, entry{"public", "public", map[string]any{"cname": "node.wohlben.eu"}})
-	p.zone.Put("public.qits", "CNAME", apigen.ExposurePublic, "node.wohlben.eu.")
+	entries = append(entries,
+		entry{"ingress", "public", map[string]any{"addresses": []string{"46.224.171.33"}}},
+		entry{"public", "public", map[string]any{"cname": "ingress.qits.wohlben.eu"}},
+	)
+	p.zone.Put("ingress.qits", "A", apigen.ExposurePublic, "46.224.171.33")
+	p.zone.Put("public.qits", "CNAME", apigen.ExposurePublic, "ingress.qits.wohlben.eu.")
 	p.answers["deployer"] = list(entries...)
 	p.lists("deployer")
 	before := p.zoned()
@@ -398,8 +400,8 @@ func TestNoDoorOfItsOwnAndNothingOutsideTheProject(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	for _, own := range []string{"node", "@"} {
-		if r, ok := p.zone.RRSets[own+"/A"]; !ok || r.Values[0] != "46.224.171.33" {
-			t.Fatalf("%s: %+v", own, r)
+		if r, ok := p.zone.RRSets[own+"/A"]; ok {
+			t.Fatalf("%s should not be written: %+v", own, r)
 		}
 	}
 }

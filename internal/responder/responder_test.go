@@ -15,21 +15,26 @@ import (
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 )
 
-// current is the answers' state of a small estate: one public host, three
-// private hosts (two with a known VIP), and qits-public's public name.
+// current is the answers' state of a small estate: public ingress addresses,
+// a CNAME to them, and three private hosts (two with a known VIP).
 func current(authoritative bool) *Current {
 	private := func(name, app string) records.SourceName {
 		return records.SourceName{Name: name, Exposure: apigen.ExposurePrivate.String(), Service: "dev-" + app}
 	}
-	m, _ := records.FromSources("wohlben.eu", "dev", []records.ProjectSources{{Project: "qits", Lists: []records.SourceList{{Names: []records.SourceName{
-		{Name: "@", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
-		private("ci", "qits-ci"), private("mirror", "qits-mirror"), private("docs", "qits-docs"),
-		{Name: "public", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"},
-	}}}}})
+	m, _ := records.FromSources("wohlben.eu", "dev", []records.ProjectSources{
+		{Project: "nodes", Lists: []records.SourceList{{Names: []records.SourceName{
+			{Name: "public.box", Exposure: apigen.ExposurePublic.String(), Addresses: []string{"46.224.171.33"}},
+		}}}},
+		{Project: "public", Lists: []records.SourceList{{Names: []records.SourceName{
+			{Name: "qits", Exposure: apigen.ExposurePublic.String(), CNAME: "public.box.nodes.wohlben.eu"},
+		}}}},
+		{Project: "qits", Lists: []records.SourceList{{Names: []records.SourceName{
+			private("ci", "qits-ci"), private("mirror", "qits-mirror"), private("docs", "qits-docs"),
+		}}}},
+	})
 	vips := map[string]string{"dev-qits-ci": "10.231.0.3", "dev-qits-mirror": "10.231.0.9"}
 	return &Current{
 		Model: m, Authoritative: authoritative,
-		Node: []netip.Addr{netip.MustParseAddr("46.224.171.33")},
 		VIP: func(alias string) (string, bool) {
 			v, ok := vips[alias]
 			return v, ok
@@ -61,10 +66,11 @@ func TestTheAnswersFollowTheRecordModel(t *testing.T) {
 		name, tunnel, overlay string
 		ttl                   uint32
 	}{
-		{"wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
-		{"node.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
-		{"qits.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
-		{"public.qits.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
+		// Neither apex nor node has a built-in record any more (qits-4989).
+		{"wohlben.eu.", "forward", "REFUSED", 0},
+		{"node.wohlben.eu.", "forward", "REFUSED", 0},
+		{"public.box.nodes.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
+		{"qits.public.wohlben.eu.", "46.224.171.33", "46.224.171.33", TTL},
 		// A private name: the service VIP in both views (qits-3261: no
 		// edge, no tunnel address).
 		{"CI.qits.wohlben.eu", "10.231.0.3", "10.231.0.3", ServiceTTL},
@@ -213,14 +219,13 @@ func TestTheTargetsOfANameSourceAreAnsweredWithAddresses(t *testing.T) {
 		give("both", records.SourceName{Addresses: []string{"10.0.0.1", "10.0.0.2", "fd00::1"}}),
 		give("six", records.SourceName{Addresses: []string{"fd00::2"}}),
 		give("to-six", records.SourceName{CNAME: "six.acme.wohlben.eu"}),
-		give("to-node", records.SourceName{CNAME: "node.wohlben.eu"}),
 		give("api", records.SourceName{Service: "dev-api"}),
 		give("to-api", records.SourceName{CNAME: "api.acme.wohlben.eu"}),
 		give("out", records.SourceName{CNAME: "www.example.org"}),
 		give("gone", records.SourceName{CNAME: "gone.example.org"}),
 		give("loop", records.SourceName{CNAME: "loop.acme.wohlben.eu"}),
 	}}}}})
-	c := &Current{Model: m, Authoritative: true, Node: []netip.Addr{netip.MustParseAddr("46.224.171.33")},
+	c := &Current{Model: m, Authoritative: true,
 		VIP: func(a string) (string, bool) { return "10.231.0.3", a == "dev-api" },
 		Host: func(n string) ([]netip.Addr, bool) {
 			if n == "www.example.org" {
@@ -237,7 +242,6 @@ func TestTheTargetsOfANameSourceAreAnsweredWithAddresses(t *testing.T) {
 		{"both", "10.0.0.1 10.0.0.2 30", "fd00::1 30"},
 		{"six", "NOERROR", "fd00::2 30"},
 		{"to-six", "NOERROR", "fd00::2 30"},
-		{"to-node", "46.224.171.33 30", "NOERROR"},
 		{"to-api", "10.231.0.3 10", "NOERROR"},
 		{"out", "192.0.2.9 30", "NOERROR"},
 		{"gone", "SERVFAIL", "SERVFAIL"},

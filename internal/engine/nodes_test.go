@@ -173,3 +173,65 @@ func TestCrossSwarmResolutionAndMove(t *testing.T) {
 		}
 	}
 }
+
+// TestAWaitingCopyGetsItsNameWithTheLabelGone: while qits-deployments moves a
+// service (qits-5938), the new copy runs beside the old one with the label
+// name-waits. The old one answers in the zone, in both views and in
+// GET /dns/api/records, and the new one as soon as the label is gone. Put
+// back, the label gives the name back to the old copy.
+func TestAWaitingCopyGetsItsNameWithTheLabelGone(t *testing.T) {
+	const oldIP, newIP = "10.231.0.20", "10.232.0.44"
+	p := start(t)
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	copyOf := func(id, ip string, at time.Time) nodescontrol.Service {
+		return nodescontrol.Service{
+			ID: id, Swarm: id, Name: strPtr("dev-mover"), Wanted: "running", State: "running", RequestedAt: at,
+			Live: &nodescontrol.Live{
+				Labels:    map[string]string{"qits.platform.deployments.application": "dev:mover"},
+				Networks:  []nodescontrol.LiveNetwork{{Name: "net-" + id, Address: ip}},
+				UpdatedAt: at,
+			},
+		}
+	}
+	nc := &fakeNodes{services: []nodescontrol.Service{copyOf("old", oldIP, now), copyOf("new", newIP, now.Add(time.Minute))}}
+	p.env.Engine.VIPs.Nodes = &resolve.Nodes{Source: nc, Log: testkit.Logger()}
+	p.answers["deployer"] = list(service("mover", "mover"))
+	p.lists("deployer")
+
+	check := func(when, ip string) {
+		t.Helper()
+		p.converge()
+		want := "A " + ip
+		for _, view := range []responder.View{responder.Overlay, responder.Tunnel} {
+			if got := p.ask(view, "mover.qits"); got != want {
+				t.Fatalf("%s: %s = %q, want %q", when, view, got, want)
+			}
+		}
+		p.want(when, "mover.qits "+want+" private")
+		res, body := p.env.Request(t, http.MethodGet, "/dns/api/records", p.env.Idp.Mint(t, "qits:admin"), "")
+		var out []apigen.Record
+		if err := json.Unmarshal([]byte(body), &out); res.StatusCode != http.StatusOK || err != nil {
+			t.Fatalf("%s: GET /dns/api/records: %d %v %s", when, res.StatusCode, err, body)
+		}
+		for _, r := range out {
+			if r.Fqdn != "mover.qits.wohlben.eu" {
+				continue
+			}
+			if a := r.Answers; a.Overlay != want || a.Tunnel != want || a.Zone == nil || *a.Zone != want {
+				t.Fatalf("%s: records say %+v, want %q", when, a, want)
+			}
+			return
+		}
+		t.Fatalf("%s: no record of mover: %s", when, body)
+	}
+
+	labels := nc.services[1].Live.Labels
+	labels[nodescontrol.NameWaitsLabel] = "true"
+	check("the new copy waits", oldIP)
+	delete(labels, nodescontrol.NameWaitsLabel)
+	check("the label is gone", newIP)
+	labels[nodescontrol.NameWaitsLabel] = "true"
+	check("the label is back", oldIP)
+	nc.services = nc.services[1:]
+	check("only the waiting copy is left", newIP)
+}

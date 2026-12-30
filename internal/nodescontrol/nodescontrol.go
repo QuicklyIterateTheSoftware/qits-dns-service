@@ -74,8 +74,20 @@ type Service struct {
 
 // Live is the last observed live state of a swarm service.
 type Live struct {
-	Networks  []LiveNetwork `json:"networks"`
-	UpdatedAt time.Time     `json:"updatedAt"`
+	// Labels are those that begin with qits.platform.deployments.
+	Labels    map[string]string `json:"labels"`
+	Networks  []LiveNetwork     `json:"networks"`
+	UpdatedAt time.Time         `json:"updatedAt"`
+}
+
+// NameWaitsLabel is "true" on a copy that qits-deployments has started on
+// another node and not yet tested: its name still belongs to the old copy
+// (qits-5938).
+const NameWaitsLabel = "qits.platform.deployments.name-waits"
+
+// NameWaits says whether the copy waits for its name.
+func (s Service) NameWaits() bool {
+	return s.Live != nil && s.Live.Labels[NameWaitsLabel] == "true"
 }
 
 // LiveNetwork is one network attachment and its virtual IP on the swarm.

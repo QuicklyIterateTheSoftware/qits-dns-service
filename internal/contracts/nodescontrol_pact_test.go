@@ -38,6 +38,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				"[].wanted",
 				"[].state",
 				"[].requestedAt",
+				"[].live.labels",
 				"[].live.networks[].name",
 				"[].live.networks[].address",
 				"[].live.updatedAt",
@@ -48,7 +49,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				if err != nil {
 					return err
 				}
-				if len(got) == 0 || got[0].Live == nil || len(got[0].Live.Networks) == 0 || got[0].Live.Networks[0].Address == "" {
+				if len(got) == 0 || got[0].Live == nil || len(got[0].Live.Networks) == 0 || got[0].Live.Networks[0].Address == "" || len(got[0].Live.Labels) == 0 {
 					return fmt.Errorf("unexpected services: %+v", got)
 				}
 				return nil
@@ -68,6 +69,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				"[].wanted",
 				"[].state",
 				"[].requestedAt",
+				"[].live.labels",
 				"[].live.networks[].name",
 				"[].live.networks[].address",
 				"[].live.updatedAt",
@@ -78,7 +80,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				if err != nil {
 					return err
 				}
-				if len(got) == 0 || got[0].Live == nil || len(got[0].Live.Networks) == 0 || got[0].Live.Networks[0].Address == "" {
+				if len(got) == 0 || got[0].Live == nil || len(got[0].Live.Networks) == 0 || got[0].Live.Networks[0].Address == "" || len(got[0].Live.Labels) == 0 {
 					return fmt.Errorf("unexpected services: %+v", got)
 				}
 				return nil

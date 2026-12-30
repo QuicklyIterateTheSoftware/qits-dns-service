@@ -83,7 +83,9 @@ type vipCandidate struct {
 
 // SelectVIPs picks the active IPv4 VIP per service name from nodes-control's
 // service and share lists. Each eligible service is indexed by both its full
-// name and its "qits_"-stripped name.
+// name and its "qits_"-stripped name. A copy that waits for its name gets it
+// only when no other copy has an address: it is untested, but better than no
+// answer.
 func SelectVIPs(services []nodescontrol.Service, shares []nodescontrol.Share) map[string]netip.Addr {
 	sharedNetworks := make(map[string]bool, len(shares))
 	var sharedSubnets []netip.Prefix
@@ -135,6 +137,10 @@ func SelectVIPs(services []nodescontrol.Service, shares []nodescontrol.Share) ma
 }
 
 func betterCandidate(a, b vipCandidate) bool {
+	// First of all: the old copy keeps the name whatever its state is.
+	if aWaits, bWaits := a.svc.NameWaits(), b.svc.NameWaits(); aWaits != bWaits {
+		return bWaits
+	}
 	aRun, bRun := a.svc.State == "running", b.svc.State == "running"
 	if aRun != bRun {
 		return aRun

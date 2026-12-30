@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"net/http"
@@ -55,6 +56,28 @@ func TestListServicesAndShares(t *testing.T) {
 	}
 	if len(shares) != 1 || shares[0].Network != "qits-private" || shares[0].Subnet == nil || *shares[0].Subnet != "10.231.0.0/20" {
 		t.Fatalf("unexpected shares: %+v", shares)
+	}
+}
+
+// TestNameWaits reads the label as nodes-control sends it: only "true" means
+// that the copy waits, and no labels at all never do.
+func TestNameWaits(t *testing.T) {
+	for live, want := range map[string]bool{
+		`{"labels":{"qits.platform.deployments.name-waits":"true"}}`:         true,
+		`{"labels":{"qits.platform.deployments.name-waits":"false"}}`:        false,
+		`{"labels":{"qits.platform.deployments.application":"dev:example"}}`: false,
+		`{"labels":{}}`:   false,
+		`{"labels":null}`: false,
+		`{}`:              false,
+		`null`:            false,
+	} {
+		var s Service
+		if err := json.Unmarshal([]byte(`{"live":`+live+`}`), &s); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.NameWaits(); got != want {
+			t.Errorf("live %s: waits = %v, want %v", live, got, want)
+		}
 	}
 }
 

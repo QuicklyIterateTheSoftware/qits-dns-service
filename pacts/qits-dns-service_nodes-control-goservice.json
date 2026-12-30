@@ -65,6 +65,9 @@
             {
               "id": "00000000-0000-4000-8000-000000000001",
               "live": {
+                "labels": {
+                  "qits.platform.deployments.application": "dev:example"
+                },
                 "networks": [
                   {
                     "address": "10.231.0.7",
@@ -106,6 +109,14 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].live.labels['qits.platform.deployments.application']": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },
@@ -265,6 +276,9 @@
             {
               "id": "00000000-0000-4000-8000-000000000001",
               "live": {
+                "labels": {
+                  "qits.platform.deployments.application": "dev:example"
+                },
                 "networks": [
                   {
                     "address": "10.231.0.7",
@@ -306,6 +320,14 @@
                 {
                   "match": "regex",
                   "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$[*].live.labels['qits.platform.deployments.application']": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
                 }
               ]
             },

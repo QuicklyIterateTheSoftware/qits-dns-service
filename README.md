@@ -33,6 +33,10 @@ name source, a project's own domain (`@`) too.
   source stated.
 - A name whose service VIP is not known yet is SERVFAIL in the views and is neither
   written nor deleted in the zone.
+- A service that runs twice, in two swarms, answers with the copy that runs, then with the newest
+  request. A copy with the service label `qits.platform.deployments.name-waits: true` comes last,
+  whatever the state of the other: qits-deployments has not tested it yet (qits-5938). It answers only
+  when no other copy has an address.
 - There is no override of a target (qits-3261): `/dns/api/targets` answers 404, and V0003 dropped
   its table.
 - The tunnel view forwards to the `nameserver` lines of its own `/etc/resolv.conf` (or

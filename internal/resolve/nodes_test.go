@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,61 @@ func TestSelectVIPsTieBreaksDuringMigration(t *testing.T) {
 	services[0].State = "running"
 	if got := SelectVIPs(services, nil)["dev-app"]; got != netip.MustParseAddr("10.232.0.2") {
 		t.Fatalf("newest requestedAt should win: got %v", got)
+	}
+}
+
+// TestSelectVIPsLeavesAWaitingCopyAlone: the copy that waits for its name
+// (qits-5938) loses to every other copy that has an address, and answers only
+// when there is none. So no name is lost through the label.
+func TestSelectVIPsLeavesAWaitingCopyAlone(t *testing.T) {
+	tOld := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	const oldIP, newIP = "10.231.0.1", "10.232.0.2"
+	waits := map[string]string{nodescontrol.NameWaitsLabel: "true"}
+	other := map[string]string{"qits.platform.deployments.application": "dev:app"}
+	service := func(id, ip, state string, at time.Time, labels map[string]string) nodescontrol.Service {
+		return nodescontrol.Service{
+			ID: id, Name: ptr("qits_dev-app"), Wanted: "running", State: state, RequestedAt: at,
+			Live: &nodescontrol.Live{Labels: labels, UpdatedAt: at,
+				Networks: []nodescontrol.LiveNetwork{{Name: "qits-private", Address: ip}}},
+		}
+	}
+	older := func(state string, labels map[string]string) nodescontrol.Service {
+		return service("old", oldIP, state, tOld, labels)
+	}
+	newer := func(labels map[string]string) nodescontrol.Service {
+		return service("new", newIP, "running", tOld.Add(time.Minute), labels)
+	}
+	noAddress := older("running", nil)
+	noAddress.Live = nil
+
+	for _, c := range []struct {
+		name     string
+		services []nodescontrol.Service
+		want     string
+	}{
+		{"the newer copy waits", []nodescontrol.Service{older("running", other), newer(waits)}, oldIP},
+		{"the old copy does not run at the moment", []nodescontrol.Service{older("starting", other), newer(waits)}, oldIP},
+		{"the node of the old copy is away", []nodescontrol.Service{older("swarm-away", other), newer(waits)}, oldIP},
+		{"the label is gone", []nodescontrol.Service{older("running", other), newer(other)}, newIP},
+		{"the label says false", []nodescontrol.Service{older("running", other), newer(map[string]string{nodescontrol.NameWaitsLabel: "false"})}, newIP},
+		{"no labels at all", []nodescontrol.Service{older("running", nil), newer(nil)}, newIP},
+		{"only the waiting copy", []nodescontrol.Service{newer(waits)}, newIP},
+		{"the old copy is ending", []nodescontrol.Service{older("ending", other), newer(waits)}, newIP},
+		{"the old copy has no address", []nodescontrol.Service{noAddress, newer(waits)}, newIP},
+		{"both wait", []nodescontrol.Service{older("running", waits), newer(waits)}, newIP},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reversed := slices.Clone(c.services)
+			slices.Reverse(reversed)
+			for _, services := range [][]nodescontrol.Service{c.services, reversed} {
+				got := SelectVIPs(services, nil)
+				for _, key := range []string{"qits_dev-app", "dev-app"} {
+					if got[key] != netip.MustParseAddr(c.want) {
+						t.Errorf("%s = %v, want %s", key, got[key], c.want)
+					}
+				}
+			}
+		})
 	}
 }
 

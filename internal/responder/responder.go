@@ -5,8 +5,8 @@
 // both bind the wildcard.
 //
 //	class                     tunnel view (5300)      overlay view (53)
-//	node, apex, public name   A node                  A node
-//	private name              A service VIP           A service VIP
+//	service                   A service VIP           A service VIP
+//	addresses / CNAME         A/AAAA of target        A/AAAA of target
 //	unknown name in the zone  forwarded upstream      REFUSED
 //	name outside the zone     forwarded upstream      REFUSED
 //
@@ -56,8 +56,6 @@ type Current struct {
 	// Authoritative is true once the projection has read to the head of the
 	// log.
 	Authoritative bool
-	// Node are the node's IPv4 addresses.
-	Node []netip.Addr
 	// VIP is a wire alias's service VIP.
 	VIP func(alias string) (string, bool)
 	// Host are the addresses of a CNAME's target that Model does not hold.
@@ -117,7 +115,7 @@ func (c *Current) Ask(view View, qname string, qtype uint16) Answer {
 	if !ok {
 		return unknown
 	}
-	all, service, err := c.Model.Resolve(n, records.Lookups{Node: c.Node, VIP: c.VIP, Host: c.Host})
+	all, service, err := c.Model.Resolve(n, records.Lookups{VIP: c.VIP, Host: c.Host})
 	if err != nil {
 		return Answer{Rcode: dns.RcodeServerFailure}
 	}

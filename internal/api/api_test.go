@@ -30,13 +30,17 @@ func start(t *testing.T) *testkit.Env {
 		t.Fatal(err)
 	}
 	if err := p.StoreAttempt(ctx, projection.Attempt{Project: "qits", Source: projection.Source{Application: "src", Path: "/names"}, Asked: time.Now(),
-		Names: []records.SourceName{{Name: "ci", Exposure: apigen.ExposurePrivate.String(), Service: "dev-qits-ci"}}, Given: []string{"ci.qits"}}); err != nil {
+		Names: []records.SourceName{
+			{Name: "ci", Exposure: apigen.ExposurePrivate.String(), Service: "dev-qits-ci"},
+			{Name: "mirror", Exposure: apigen.ExposurePrivate.String(), Service: "dev-qits-mirror"},
+		}, Given: []string{"ci.qits", "mirror.qits"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.MarkReachedHead(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	env.VIPs["dev-qits-ci"] = "10.231.0.7"
+	env.VIPs["dev-qits-mirror"] = "10.231.0.9"
 	if err := env.Engine.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}

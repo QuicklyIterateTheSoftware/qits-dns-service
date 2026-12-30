@@ -171,7 +171,7 @@ func TestADeploymentIsATriggerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := records.FromSources("wohlben.eu", "dev", projection.Lists(snap.Projects)); len(m.Names) != 2 {
+	if m, _ := records.FromSources("wohlben.eu", "dev", projection.Lists(snap.Projects)); len(m.Names) != 0 {
 		t.Fatalf("%+v", m.Names)
 	}
 }

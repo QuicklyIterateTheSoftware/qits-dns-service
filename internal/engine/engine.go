@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,12 +128,6 @@ func (e *Engine) Reload(ctx context.Context) error {
 	aliases, hosts := in.Model.Needs()
 	e.VIPs.Refresh(ctx, aliases)
 	e.Hosts.Refresh(ctx, hosts)
-	var node []netip.Addr
-	for _, a := range zone.NodeAddresses(e.Config.NodeAddress, nil) {
-		if ip, err := netip.ParseAddr(a); err == nil && ip.Is4() {
-			node = append(node, ip)
-		}
-	}
 	e.report(findings)
 	e.sources.Store(&Sources{Projects: names.Status(snap.Projects),
 		Refused: names.Findings(findings.Refused), Clashes: names.Findings(findings.Clashes)})
@@ -142,7 +135,6 @@ func (e *Engine) Reload(ctx context.Context) error {
 	e.current.Store(&responder.Current{
 		Model:         in.Model,
 		Authoritative: in.Authoritative,
-		Node:          node,
 		VIP:           e.VIPs.First,
 		Host:          e.Hosts.Get,
 	})
@@ -197,7 +189,6 @@ func (e *Engine) input(snap projection.Snapshot) (zone.Input, records.Findings) 
 		Authoritative: !snap.ReachedHead.IsZero(),
 		Model:         model,
 		Given:         snap.Given,
-		NodeAddress:   e.Config.NodeAddress,
 		VIP:           e.VIPs.First,
 		Host:          e.Hosts.Get,
 	}, findings
@@ -226,10 +217,8 @@ func (e *Engine) Plan() (zone.Plan, bool) {
 	if in == nil {
 		return zone.Plan{}, false
 	}
-	node := zone.NodeAddresses(in.NodeAddress, nil)
 	if !in.Authoritative {
-		own, _ := records.FromSources(in.Model.Domain, "", nil)
-		return zone.MakePlan(own, zone.Inputs{Node: node}), true
+		return zone.Plan{}, true
 	}
-	return zone.MakePlan(in.Model, zone.Inputs{Node: node, VIP: in.VIP, Host: in.Host}), true
+	return zone.MakePlan(in.Model, zone.Inputs{VIP: in.VIP, Host: in.Host}), true
 }

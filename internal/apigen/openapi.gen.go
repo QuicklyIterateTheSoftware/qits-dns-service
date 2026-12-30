@@ -49,13 +49,12 @@ func (e *Exposure) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// RecordTarget: node, the node's public addresses; service, the service's VIP; addresses, the
-// ones the name source states; cname, whatever another name answers
+// RecordTarget: service, the service's VIP; addresses, the ones the name source states;
+// cname, whatever another name answers
 type RecordTarget struct{ isRecordTarget string }
 
 // The values of RecordTarget. There are no others: the zero RecordTarget is no value, and is not written.
 var (
-	RecordTargetNode      = RecordTarget{"node"}
 	RecordTargetService   = RecordTarget{"service"}
 	RecordTargetAddresses = RecordTarget{"addresses"}
 	RecordTargetCname     = RecordTarget{"cname"}
@@ -64,8 +63,6 @@ var (
 // ParseRecordTarget is the RecordTarget that s names, or an *apicall.EnumError.
 func ParseRecordTarget(s string) (RecordTarget, error) {
 	switch s {
-	case "node":
-		return RecordTargetNode, nil
 	case "service":
 		return RecordTargetService, nil
 	case "addresses":
@@ -96,21 +93,17 @@ func (e *RecordTarget) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// RecordSource: platform, qits-dns's own setting, for the node and the apex; source, a name
-// source
+// RecordSource: source, a name source
 type RecordSource struct{ isRecordSource string }
 
 // The values of RecordSource. There are no others: the zero RecordSource is no value, and is not written.
 var (
-	RecordSourcePlatform = RecordSource{"platform"}
-	RecordSourceSource   = RecordSource{"source"}
+	RecordSourceSource = RecordSource{"source"}
 )
 
 // ParseRecordSource is the RecordSource that s names, or an *apicall.EnumError.
 func ParseRecordSource(s string) (RecordSource, error) {
 	switch s {
-	case "platform":
-		return RecordSourcePlatform, nil
 	case "source":
 		return RecordSourceSource, nil
 	}
@@ -139,17 +132,17 @@ func (e *RecordSource) UnmarshalText(text []byte) (err error) {
 
 // Record is the document's schema.
 type Record struct {
-	// Relative to the zone; "@" is the apex
+	// Relative to the zone
 	Name        string   `json:"name"`
 	Fqdn        string   `json:"fqdn"`
 	Exposure    Exposure `json:"exposure"`
 	Environment *string  `json:"environment"`
 	// The application whose service the name answers; null for every other target
 	Application *string `json:"application"`
-	// node, the node's public addresses; service, the service's VIP; addresses, the ones the name
-	// source states; cname, whatever another name answers
+	// service, the service's VIP; addresses, the ones the name source states; cname, whatever
+	// another name answers
 	Target RecordTarget `json:"target"`
-	// platform, qits-dns's own setting, for the node and the apex; source, a name source
+	// source, a name source
 	Source  RecordSource `json:"source"`
 	Answers Answers      `json:"answers"`
 }

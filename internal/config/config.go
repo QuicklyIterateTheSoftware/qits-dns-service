@@ -32,14 +32,6 @@ type Config struct {
 	// reports the diff it would make, and never writes; write converges the
 	// zone on the plan.
 	ZoneMode apigen.ShadowZoneMode
-	// NodeAddress is every value of QITS_DNS_NODE_ADDRESS, unparsed: the
-	// node's public IPv4 and IPv6 addresses. Empty: no record that
-	// leads to the node is written and those names answer SERVFAIL.
-	NodeAddress []string
-	// NodeAddressSetting is the name NodeAddress was read from:
-	// QITS_DNS_NODE_ADDRESS, or for one release (qits-3261) the old
-	// QITS_EDGE_DNS_NODE_ADDRESS when the new one is empty; "" with neither.
-	NodeAddressSetting string
 	// OverlayListen is the overlay view's address, UDP and TCP
 	// (QITS_DNS_OVERLAY_LISTEN, default :53).
 	OverlayListen string
@@ -91,14 +83,6 @@ type Ingress struct {
 	CORS bool
 }
 
-// The node address setting, and its name before qits-3261, read when the
-// new one is empty. The old name goes in the release after the setting
-// moved.
-const (
-	NodeAddressKey    = "QITS_DNS_NODE_ADDRESS"
-	OldNodeAddressKey = "QITS_EDGE_DNS_NODE_ADDRESS"
-)
-
 // Load reads the configuration from the environment.
 func Load() (Config, error) {
 	env := get("QITS_ENVIRONMENT", "dev")
@@ -126,12 +110,6 @@ func Load() (Config, error) {
 	var err error
 	if c.ZoneMode, err = apigen.ParseShadowZoneMode(mode); err != nil {
 		return c, fmt.Errorf("QITS_DNS_ZONE_MODE: %q is neither %s nor %s", mode, apigen.ShadowZoneModeShadow, apigen.ShadowZoneModeWrite)
-	}
-	for _, key := range []string{NodeAddressKey, OldNodeAddressKey} {
-		if v := list(os.Getenv(key)); len(v) > 0 {
-			c.NodeAddress, c.NodeAddressSetting = v, key
-			break
-		}
 	}
 	if !strings.HasSuffix(c.HetznerAPI, "/") {
 		c.HetznerAPI += "/"

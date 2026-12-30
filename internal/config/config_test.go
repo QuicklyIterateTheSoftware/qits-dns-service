@@ -54,32 +54,6 @@ func TestTheIngressSettings(t *testing.T) {
 	}
 }
 
-// The node address is qits-dns' own setting, QITS_DNS_NODE_ADDRESS
-// (qits-3261). The old name, QITS_EDGE_DNS_NODE_ADDRESS, is read for one
-// release when the new one is empty, so the code can ship before the
-// setting moves.
-func TestTheNodeAddressIsQitsDNSOwnSetting(t *testing.T) {
-	t.Setenv("QITS_DOMAIN", "wohlben.eu")
-	t.Setenv("QITS_EDGE_DNS_NODE_ADDRESS", "")
-	t.Setenv("QITS_DNS_NODE_ADDRESS", "46.224.171.33, 2a01:4f8::1")
-	c, err := Load()
-	if err != nil || strings.Join(c.NodeAddress, " ") != "46.224.171.33 2a01:4f8::1" || c.NodeAddressSetting != "QITS_DNS_NODE_ADDRESS" {
-		t.Fatalf("%v %q %q", err, c.NodeAddress, c.NodeAddressSetting)
-	}
-	t.Setenv("QITS_EDGE_DNS_NODE_ADDRESS", "192.0.2.1")
-	if c, _ := Load(); strings.Join(c.NodeAddress, " ") != "46.224.171.33 2a01:4f8::1" {
-		t.Fatalf("the new name wins: %q", c.NodeAddress)
-	}
-	t.Setenv("QITS_DNS_NODE_ADDRESS", " ")
-	if c, _ := Load(); strings.Join(c.NodeAddress, " ") != "192.0.2.1" || c.NodeAddressSetting != "QITS_EDGE_DNS_NODE_ADDRESS" {
-		t.Fatalf("the old name is the fallback: %q %q", c.NodeAddress, c.NodeAddressSetting)
-	}
-	t.Setenv("QITS_EDGE_DNS_NODE_ADDRESS", "")
-	if c, _ := Load(); len(c.NodeAddress) != 0 || c.NodeAddressSetting != "" {
-		t.Fatalf("neither: %q %q", c.NodeAddress, c.NodeAddressSetting)
-	}
-}
-
 func TestNodesControlURLDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("QITS_DOMAIN", "Wohlben.EU.")
 	t.Setenv("QITS_ENVIRONMENT", "prod")

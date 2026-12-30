@@ -3,14 +3,6 @@
   "zone": {
     "create": [
       {
-        "name": "node",
-        "type": "A",
-        "values": [
-          "46.224.171.33"
-        ],
-        "exposure": "public"
-      },
-      {
         "name": "box.qits",
         "type": "A",
         "values": [
@@ -25,14 +17,6 @@
           "10.231.0.3"
         ],
         "exposure": "private"
-      },
-      {
-        "name": "@",
-        "type": "A",
-        "values": [
-          "46.224.171.33"
-        ],
-        "exposure": "public"
       }
     ],
     "set": [],

@@ -17,26 +17,24 @@ type Want struct {
 	Exposure apigen.Exposure
 }
 
-// Plan is what one pass converges on, in write order: the node first, the
-// private hosts, the CNAMEs once the node is in place, the apex.
+// Plan is what one pass converges on, in write order: the addresses first
+// (services and stated addresses, so any CNAME target is in place), then the
+// CNAMEs (deepest name first).
 type Plan struct {
-	Node     []Want
-	Privates []Want
-	CNAMEs   []Want
-	// Others are the CNAMEs a name source gave to another name than the node.
-	Others []Want
-	Apex   []Want
+	// Domain is the zone.
+	Domain string
+	// Addresses are the A and AAAA wants (services and stated addresses).
+	Addresses []Want
+	// CNAMEs are the CNAME wants.
+	CNAMEs []Want
 	// Reserved are names that are neither written nor deleted: what they
 	// answer is not known now.
 	Reserved map[string]bool
-	// PublicActive is false without a node address: no record that leads to
-	// the node is written, and no public one deleted.
-	PublicActive bool
 }
 
 // Wants are every want, in write order.
 func (p Plan) Wants() []Want {
-	return slices.Concat(p.Node, p.Privates, p.CNAMEs, p.Others, p.Apex)
+	return slices.Concat(p.Addresses, p.CNAMEs)
 }
 
 // Names are every wanted or reserved name.
@@ -53,35 +51,19 @@ func (p Plan) Names() map[string]bool {
 
 // Inputs are what a plan is made of besides the model.
 type Inputs struct {
-	// Node are the parsed node addresses (NodeAddresses); empty, the public
-	// half is inactive.
-	Node []string
 	// VIP is a wire alias's service VIP, false while unknown.
 	VIP func(alias string) (string, bool)
 	// Host are the addresses of a CNAME's target outside the model.
 	Host func(name string) ([]netip.Addr, bool)
 }
 
-// MakePlan is the whole desired state of model: the node and the apex with
-// the node's addresses, a CNAME to node.<domain>. per name that leads to the
-// node, an A per service with its VIP, the addresses and the CNAMEs the name
-// sources state. A name whose answer is not known now is reserved.
+// MakePlan is the whole desired state of model: an A per service with its VIP,
+// the addresses and the CNAMEs the name sources state. A name whose answer is
+// not known now is reserved.
 func MakePlan(model *records.Model, in Inputs) Plan {
-	p := Plan{Reserved: map[string]bool{}, PublicActive: len(in.Node) > 0}
-	if p.PublicActive {
-		p.Node = addressWants(records.NodeLabel, in.Node, apigen.ExposurePublic)
-		p.Apex = addressWants(records.Apex, in.Node, apigen.ExposurePublic)
-	}
+	p := Plan{Domain: model.Domain, Reserved: map[string]bool{}}
 	lookups := records.Lookups{VIP: in.VIP, Host: in.Host}
-	for _, a := range in.Node {
-		if ip, err := netip.ParseAddr(a); err == nil {
-			lookups.Node = append(lookups.Node, ip)
-		}
-	}
 	for _, n := range model.Names {
-		if n.Kind == records.KindNode || n.Kind == records.KindApex {
-			continue
-		}
 		addresses, _, err := model.Resolve(n, lookups)
 		if err != nil {
 			p.Reserved[n.Name] = true
@@ -89,13 +71,11 @@ func MakePlan(model *records.Model, in Inputs) Plan {
 		}
 		switch n.Target {
 		case apigen.RecordTargetAddresses:
-			p.Privates = append(p.Privates, addressWants(n.Name, n.Addresses, n.Exposure)...)
+			p.Addresses = append(p.Addresses, addressWants(n.Name, n.Addresses, n.Exposure)...)
 		case apigen.RecordTargetService:
-			p.Privates = append(p.Privates, Want{n.Name, "A", []string{addresses[0].String()}, n.Exposure})
+			p.Addresses = append(p.Addresses, Want{n.Name, "A", []string{addresses[0].String()}, n.Exposure})
 		case apigen.RecordTargetCname:
-			p.Others = append(p.Others, Want{n.Name, "CNAME", []string{n.CNAME + "."}, n.Exposure})
-		default:
-			p.CNAMEs = append(p.CNAMEs, Want{n.Name, "CNAME", []string{records.NodeLabel + "." + model.Domain + "."}, n.Exposure})
+			p.CNAMEs = append(p.CNAMEs, Want{n.Name, "CNAME", []string{n.CNAME + "."}, n.Exposure})
 		}
 	}
 	return p
@@ -121,26 +101,40 @@ func addressWants(name string, addresses []string, exposure apigen.Exposure) []W
 	return out
 }
 
-// NodeAddresses reads the node address setting: trimmed, lower case,
-// de-duplicated, each kept only when it is an IPv4 or IPv6 literal. Nothing
-// is looked up. invalid, when not nil, is told each value that is neither.
-func NodeAddresses(stated []string, invalid func(string)) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, raw := range stated {
-		v := strings.ToLower(strings.TrimSpace(raw))
-		if v == "" || seen[v] {
+// privateRecord reports whether an owned RRSet holds a private name's
+// address: its label says so (every writer of a private record sets it), or a
+// value is an address nobody reaches from the internet, unless it is the
+// wanted one.
+func privateRecord(rr RRSet, wanted []string) bool {
+	if rr.Exposure() == apigen.ExposurePrivate {
+		return true
+	}
+	for _, v := range rr.Values {
+		a, err := netip.ParseAddr(strings.TrimSpace(v))
+		if err == nil && (a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || sharedRange.Contains(a)) && !slices.Contains(wanted, a.String()) {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedRange is RFC 6598's, which the tunnel addresses come from.
+var sharedRange = netip.MustParsePrefix("100.64.0.0/10")
+
+// cnameTargets are the names of the zone, spelled relative to it, that the
+// owned CNAMEs point at.
+func cnameTargets(owned []RRSet, domain string) map[string]bool {
+	out := map[string]bool{}
+	for _, rr := range owned {
+		if !rr.Owned() || !strings.EqualFold(rr.Type, "CNAME") {
 			continue
 		}
-		a, err := netip.ParseAddr(v)
-		if err != nil || a.Zone() != "" {
-			if invalid != nil {
-				invalid(v)
+		for v := range normalised("CNAME", rr.Values) {
+			if v == domain {
+				v = records.Apex
 			}
-			continue
+			out[strings.TrimSuffix(v, "."+domain)] = true
 		}
-		seen[v] = true
-		out = append(out, v)
 	}
 	return out
 }

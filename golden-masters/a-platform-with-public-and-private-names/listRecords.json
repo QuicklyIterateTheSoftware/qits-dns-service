@@ -1,19 +1,5 @@
 [
   {
-    "name": "@",
-    "fqdn": "wohlben.eu",
-    "exposure": "public",
-    "environment": null,
-    "application": null,
-    "target": "node",
-    "source": "platform",
-    "answers": {
-      "zone": "A 46.224.171.33",
-      "tunnel": "A 46.224.171.33",
-      "overlay": "A 46.224.171.33"
-    }
-  },
-  {
     "name": "ci.qits",
     "fqdn": "ci.qits.wohlben.eu",
     "exposure": "private",
@@ -25,20 +11,6 @@
       "zone": "A 10.231.0.3",
       "tunnel": "A 10.231.0.3",
       "overlay": "A 10.231.0.3"
-    }
-  },
-  {
-    "name": "idp.qits",
-    "fqdn": "idp.qits.wohlben.eu",
-    "exposure": "public",
-    "environment": null,
-    "application": null,
-    "target": "node",
-    "source": "source",
-    "answers": {
-      "zone": "CNAME node.wohlben.eu.",
-      "tunnel": "A 46.224.171.33",
-      "overlay": "A 46.224.171.33"
     }
   },
   {
@@ -56,13 +28,13 @@
     }
   },
   {
-    "name": "node",
-    "fqdn": "node.wohlben.eu",
+    "name": "public.box.nodes",
+    "fqdn": "public.box.nodes.wohlben.eu",
     "exposure": "public",
     "environment": null,
     "application": null,
-    "target": "node",
-    "source": "platform",
+    "target": "addresses",
+    "source": "source",
     "answers": {
       "zone": "A 46.224.171.33",
       "tunnel": "A 46.224.171.33",
@@ -70,43 +42,15 @@
     }
   },
   {
-    "name": "public.qits",
-    "fqdn": "public.qits.wohlben.eu",
+    "name": "qits.public",
+    "fqdn": "qits.public.wohlben.eu",
     "exposure": "public",
     "environment": null,
     "application": null,
-    "target": "node",
+    "target": "cname",
     "source": "source",
     "answers": {
-      "zone": "CNAME node.wohlben.eu.",
-      "tunnel": "A 46.224.171.33",
-      "overlay": "A 46.224.171.33"
-    }
-  },
-  {
-    "name": "qits",
-    "fqdn": "qits.wohlben.eu",
-    "exposure": "public",
-    "environment": null,
-    "application": null,
-    "target": "node",
-    "source": "source",
-    "answers": {
-      "zone": "CNAME node.wohlben.eu.",
-      "tunnel": "A 46.224.171.33",
-      "overlay": "A 46.224.171.33"
-    }
-  },
-  {
-    "name": "registry.qits",
-    "fqdn": "registry.qits.wohlben.eu",
-    "exposure": "public",
-    "environment": null,
-    "application": null,
-    "target": "node",
-    "source": "source",
-    "answers": {
-      "zone": "CNAME node.wohlben.eu.",
+      "zone": "CNAME public.box.nodes.wohlben.eu.",
       "tunnel": "A 46.224.171.33",
       "overlay": "A 46.224.171.33"
     }

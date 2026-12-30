@@ -10,22 +10,22 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-dns-service/internal/apigen"
 	"qits.wohlben.eu/qits-dns-service/internal/records"
 )
-
-// The zone reconciler against a fake zone and a hand-built input: the edge's
-// HostRecordsTest (qits-2273, qits-2292), ported case by case. The cases of
-// the qits-2292 migration of hand-made records are not ported, because the
-// migration is not.
 
 const (
 	// vip is the service VIP every private deployment of an estate has,
 	// unless its vips say otherwise.
 	vip    = "10.231.0.50"
 	nodeIP = "46.224.171.33"
+	nodeV6 = "2a01:4f8:c17:1::1"
+	// target is what public names pointed at before qits-4989.
 	target = "node.wohlben.eu."
+	// ingressHost is a node's public ingress name from the nodes name source.
+	ingressHost = "public.box.nodes.wohlben.eu"
 )
 
 // fakeZone is a zone held in memory, every write recorded in order.
@@ -35,7 +35,8 @@ type fakeZone struct {
 	// hooks let a case refuse a call.
 	onOwned  func() error
 	onGet    func(name, typ string) error
-	onCreate func(name string) error
+	onCreate func(name, typ string) error
+	onDelete func(name, typ string) error
 }
 
 func newZone() *fakeZone { return &fakeZone{rrsets: map[string]RRSet{}} }
@@ -52,6 +53,17 @@ func (z *fakeZone) put(name, typ string, ttl int, exposure apigen.Exposure, valu
 func (z *fakeZone) at(name, typ string) (RRSet, bool) {
 	r, ok := z.rrsets[name+"/"+typ]
 	return r, ok
+}
+
+// refusing refuses the first n creates of name/typ.
+func (z *fakeZone) refusing(name, typ string, n int) {
+	z.onCreate = func(gotName, gotTyp string) error {
+		if gotName == name && gotTyp == typ && n > 0 {
+			n--
+			return errors.New("HTTP 503")
+		}
+		return nil
+	}
 }
 
 func (z *fakeZone) Owned(context.Context) ([]RRSet, error) {
@@ -84,8 +96,8 @@ func (z *fakeZone) Get(_ context.Context, name, typ string) (*RRSet, error) {
 
 func (z *fakeZone) Create(_ context.Context, name, typ string, values []string, exposure apigen.Exposure) error {
 	if z.onCreate != nil {
-		if err := z.onCreate(name); err != nil {
-			z.writes = append(z.writes, "refused "+name)
+		if err := z.onCreate(name, typ); err != nil {
+			z.writes = append(z.writes, "refused "+name+" "+typ)
 			return err
 		}
 	}
@@ -125,6 +137,12 @@ func (z *fakeZone) SetLabels(_ context.Context, name, typ string, labels map[str
 }
 
 func (z *fakeZone) Delete(_ context.Context, name, typ string) error {
+	if z.onDelete != nil {
+		if err := z.onDelete(name, typ); err != nil {
+			z.writes = append(z.writes, "refused delete "+name+" "+typ)
+			return err
+		}
+	}
 	z.writes = append(z.writes, "delete "+name+" "+typ)
 	delete(z.rrsets, name+"/"+typ)
 	return nil
@@ -134,8 +152,10 @@ func (z *fakeZone) Delete(_ context.Context, name, typ string) error {
 type estate struct {
 	authoritative bool
 	vip           string
-	node          []string
-	// projects are the projects whose own domain leads to the node.
+	// ingress is the public addresses published at public.box.nodes.<domain>,
+	// when non-empty.
+	ingress []string
+	// projects are the projects whose own domain is a CNAME to ingressHost.
 	projects []string
 	names    []records.SourceName
 	vips     map[string]string
@@ -145,7 +165,7 @@ type estate struct {
 }
 
 func newEstate() *estate {
-	return &estate{authoritative: true, vip: vip, projects: []string{"qits"}}
+	return &estate{authoritative: true, vip: vip}
 }
 
 // withdraw is a private service of the qits project.
@@ -154,21 +174,33 @@ func (e *estate) withdraw(app, host string) *estate {
 	return e
 }
 
-// serve is a public name of the qits project per host.
+// serve is a public CNAME of the qits project pointing at ingressHost.
 func (e *estate) serve(hosts ...string) *estate {
 	for _, h := range hosts {
-		e.names = append(e.names, records.SourceName{Name: h, Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"})
+		e.names = append(e.names, records.SourceName{Name: h, Exposure: apigen.ExposurePublic.String(), CNAME: ingressHost})
 	}
+	return e
+}
+
+// serveAddresses is a public addresses record of the qits project.
+func (e *estate) serveAddresses(host string, addrs ...string) *estate {
+	e.names = append(e.names, records.SourceName{Name: host, Exposure: apigen.ExposurePublic.String(), Addresses: addrs})
 	return e
 }
 
 func (e *estate) model() *records.Model {
 	var all []records.ProjectSources
+	if len(e.ingress) > 0 {
+		all = append(all, records.ProjectSources{Project: "nodes", Lists: []records.SourceList{{Application: "nodes-control",
+			Names: []records.SourceName{{Name: "public.box", Exposure: apigen.ExposurePublic.String(), Addresses: e.ingress}}}}})
+	}
 	for _, p := range e.projects {
 		all = append(all, records.ProjectSources{Project: p, Lists: []records.SourceList{{Application: "door",
-			Names: []records.SourceName{{Name: "@", Exposure: apigen.ExposurePublic.String(), CNAME: "node.wohlben.eu"}}}}})
+			Names: []records.SourceName{{Name: "@", Exposure: apigen.ExposurePublic.String(), CNAME: ingressHost}}}}})
 	}
-	all = append(all, records.ProjectSources{Project: "qits", Lists: []records.SourceList{{Application: "deployer", Names: e.names}}})
+	if len(e.names) > 0 {
+		all = append(all, records.ProjectSources{Project: "qits", Lists: []records.SourceList{{Application: "deployer", Names: e.names}}})
+	}
 	m, _ := records.FromSources("wohlben.eu", "dev", all)
 	return m
 }
@@ -185,7 +217,6 @@ func (e *estate) input(z *fakeZone) Input {
 		Authoritative: e.authoritative,
 		Model:         e.model(),
 		Given:         given,
-		NodeAddress:   e.node,
 		VIP: func(alias string) (string, bool) {
 			if v, ok := e.vips[alias]; ok {
 				return v, ok
@@ -210,8 +241,9 @@ func newHarness() *harness {
 			h.asked++
 			return h.zone, nil
 		},
-		Write: true,
-		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Write:      true,
+		RetryPause: time.Millisecond,
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	return h
 }
@@ -288,10 +320,16 @@ func TestANameThatHoldsAnUnlabelledAOrCNAMEIsSkipped(t *testing.T) {
 	}
 }
 
-func TestWithoutANodeAddressNothingIsWrittenBeforeTheProjectionIsAuthoritative(t *testing.T) {
+// Guard 1: before the projection has read to the head of the log, nothing is
+// written or deleted and existing private records (idp.qits, registry.qits)
+// stay untouched.
+func TestNothingIsWrittenBeforeTheProjectionIsAuthoritative(t *testing.T) {
 	h := newHarness()
 	h.estate.authoritative = false
-	h.estate.withdraw("qits-projects", "projects")
+	h.estate.ingress = []string{nodeIP}
+	h.estate.serveAddresses("idp", nodeIP).serveAddresses("registry", nodeIP).withdraw("qits-projects", "projects")
+	h.zone.put("idp.qits", "A", 60, apigen.ExposurePrivate, vip)
+	h.zone.put("registry.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.zone.put("retired.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.pass(t)
 	equal(t, nil, h.zone.writes)
@@ -300,14 +338,39 @@ func TestWithoutANodeAddressNothingIsWrittenBeforeTheProjectionIsAuthoritative(t
 	}
 }
 
-// Without a node address the private half still runs (qits-3261: it needs
-// no vip address any more).
-func TestWithoutANodeAddressThePrivateHalfStillRuns(t *testing.T) {
-	h := newHarness()
-	h.estate.withdraw("qits-projects", "projects")
-	h.zone.put("retired.qits", "A", 60, apigen.ExposurePrivate, vip)
-	h.pass(t)
-	equal(t, []string{"create projects.qits A " + vip, "delete retired.qits A"}, h.zone.writes)
+// Guard 1 (defense in depth): even if apply is called in seed mode with public
+// wants at idp.qits / registry.qits, any existing private record (by label or
+// private/RFC6598 IP) is left alone.
+func TestTheSeedPassNeverChangesAPrivateRecord(t *testing.T) {
+	for what, addrs := range map[string][]string{"IPv4": {nodeIP}, "IPv4 and IPv6": {nodeIP, nodeV6}, "IPv6": {nodeV6}} {
+		for label, rr := range map[string]struct {
+			exposure apigen.Exposure
+			value    string
+		}{
+			"the label":              {apigen.ExposurePrivate, vip},
+			"the label alone":        {apigen.ExposurePrivate, "203.0.113.7"},
+			"a public label's value": {apigen.ExposurePublic, vip},
+			"a tunnel address":       {apigen.ExposurePublic, "100.96.0.1"},
+		} {
+			t.Run(what+"/"+label, func(t *testing.T) {
+				h := newHarness()
+				h.r.init()
+				h.zone.put("idp.qits", "A", 300, rr.exposure, rr.value)
+				h.zone.put("registry.qits", "A", 60, rr.exposure, rr.value)
+				plan := Plan{
+					Domain:    "wohlben.eu",
+					Addresses: slices.Concat(addressWants("idp.qits", addrs, apigen.ExposurePublic), addressWants("registry.qits", addrs, apigen.ExposurePublic)),
+				}
+				rec := &recorder{Records: h.zone, write: true}
+				if err := h.r.apply(context.Background(), rec, plan, nil, true); err != nil {
+					t.Fatal(err)
+				}
+				if len(h.zone.writes) != 0 {
+					t.Fatalf("a private name was written: %q", h.zone.writes)
+				}
+			})
+		}
+	}
 }
 
 // The edge's dormant-writer case: the process that does not hold the writer
@@ -315,7 +378,7 @@ func TestWithoutANodeAddressThePrivateHalfStillRuns(t *testing.T) {
 func TestAProcessWithoutTheWriterLockMakesNoHetznerCall(t *testing.T) {
 	h := newHarness()
 	h.r.Lock = func(context.Context) (func(), bool, error) { return nil, false, nil }
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
 	h.zone.put("retired.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.pass(t)
 	equal(t, nil, h.zone.writes)
@@ -348,7 +411,7 @@ func TestAChangedValueIsSetAndAWrongTTLChanged(t *testing.T) {
 
 func TestAFailedListAbortsThePassWithNoWrites(t *testing.T) {
 	h := newHarness()
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
 	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.zone.onOwned = func() error { return errors.New("HTTP 503") }
 	h.zone.put("retired.qits", "A", 60, apigen.ExposurePrivate, vip)
@@ -358,7 +421,7 @@ func TestAFailedListAbortsThePassWithNoWrites(t *testing.T) {
 
 func TestAFailedLookupAbortsThePassBeforeAnyWrite(t *testing.T) {
 	h := newHarness()
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
 	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.zone.onGet = func(string, string) error { return errors.New("HTTP 503") }
 	h.zone.put("stale.qits", "CNAME", 60, apigen.ExposurePublic, target)
@@ -366,17 +429,17 @@ func TestAFailedLookupAbortsThePassBeforeAnyWrite(t *testing.T) {
 	equal(t, nil, h.zone.writes)
 }
 
-func TestAFreshZoneGetsTheNodeFirstThenTheCNAMEsThenTheApex(t *testing.T) {
+func TestAFreshZoneGetsTheAddressesFirstThenTheCNAMEsDeepestFirst(t *testing.T) {
 	h := newHarness()
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
+	h.estate.projects = []string{"qits"}
 	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.pass(t)
 	equal(t, []string{
-		"create node A " + nodeIP,
 		"create projects.qits A " + vip,
-		"create ci.qits CNAME " + target,
-		"create qits CNAME " + target,
-		"create @ A " + nodeIP,
+		"create public.box.nodes A " + nodeIP,
+		"create ci.qits CNAME " + ingressHost + ".",
+		"create qits CNAME " + ingressHost + ".",
 	}, h.zone.writes)
 	if r, _ := h.zone.at("ci.qits", "CNAME"); r.Exposure() != apigen.ExposurePublic {
 		t.Fatal(r)
@@ -386,56 +449,161 @@ func TestAFreshZoneGetsTheNodeFirstThenTheCNAMEsThenTheApex(t *testing.T) {
 	equal(t, nil, h.zone.writes, "a converged zone is left alone")
 }
 
-func TestANodeThatCannotBeWrittenGetsNoCNAMEWritten(t *testing.T) {
-	h := newHarness()
-	h.estate.node = []string{nodeIP}
-	h.estate.serve("ci")
-	h.zone.onCreate = func(name string) error {
-		if name == "node" {
-			return errors.New("HTTP 422")
-		}
-		return nil
-	}
-	h.pass(t)
-	equal(t, []string{"refused node", "create @ A " + nodeIP}, h.zone.writes)
-}
-
 func TestDeletesComeAfterEveryCreate(t *testing.T) {
 	h := newHarness()
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
+	h.estate.projects = []string{"qits"}
 	h.estate.serve("ci")
-	h.zone.put("retired.qits", "CNAME", 60, apigen.ExposurePublic, target)
-	h.zone.put("node", "AAAA", 60, apigen.ExposurePublic, "2a01:4f8:c17:1::1")
+	h.zone.put("retired.qits", "CNAME", 60, apigen.ExposurePublic, ingressHost+".")
+	h.zone.put("old.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.pass(t)
 	equal(t, []string{
-		"create node A " + nodeIP,
-		"create ci.qits CNAME " + target,
-		"create qits CNAME " + target,
-		"create @ A " + nodeIP,
-		"delete node AAAA",
+		"create public.box.nodes A " + nodeIP,
+		"create ci.qits CNAME " + ingressHost + ".",
+		"create qits CNAME " + ingressHost + ".",
+		"delete old.qits A",
 		"delete retired.qits CNAME",
 	}, h.zone.writes)
 }
 
+// Guard 2: retired node and apex records are deleted even though no name source
+// ever gave them, and an unlabelled apex stays untouched.
+func TestRetiredNodeAndApexAreDeletedWhenUnreferenced(t *testing.T) {
+	h := newHarness()
+	h.estate.given = map[string]bool{} // neither node nor @ is in dns_given_name
+	h.zone.put("node", "A", 60, apigen.ExposurePublic, nodeIP)
+	h.zone.put("node", "AAAA", 60, apigen.ExposurePublic, nodeV6)
+	h.zone.put("@", "A", 60, apigen.ExposurePublic, nodeIP)
+	h.zone.put("bootstrap.qits", "A", 60, apigen.ExposurePrivate, vip)
+	h.pass(t)
+	equal(t, []string{"delete @ A", "delete node A", "delete node AAAA"}, h.zone.writes)
+	if _, ok := h.zone.at("bootstrap.qits", "A"); !ok {
+		t.Fatal("bootstrap record not in given must be kept")
+	}
+}
+
+// Guard 2: never delete a target name while an owned CNAME still points at it,
+// however the zone spells the target. When the CNAME switches or is deleted,
+// the target stays for that pass and is deleted in the next pass.
+func TestANameStaysWhileAnOwnedCNAMEPointsAtIt(t *testing.T) {
+	for _, spelled := range []string{target, "node.wohlben.eu", "NODE.wohlben.eu.", "node"} {
+		h := newHarness()
+		h.estate.withdraw("qits-ci", "ci")
+		h.zone.put("node", "A", 60, apigen.ExposurePublic, nodeIP)
+		h.zone.put("ci.qits", "A", 60, apigen.ExposurePrivate, vip)
+		h.zone.put("public.qits", "CNAME", 60, apigen.ExposurePublic, spelled)
+		h.zone.onDelete = func(name, _ string) error {
+			if name == "public.qits" {
+				return errors.New("HTTP 503")
+			}
+			return nil
+		}
+		h.pass(t)
+		h.pass(t)
+		if _, ok := h.zone.at("node", "A"); !ok {
+			t.Fatalf("%s: node is gone, public.qits still points at it: %q", spelled, h.zone.writes)
+		}
+		h.zone.onDelete = nil
+		h.pass(t)
+		if _, ok := h.zone.at("node", "A"); !ok {
+			t.Fatalf("%s: node went in the pass that deleted the CNAME: %q", spelled, h.zone.writes)
+		}
+		h.pass(t)
+		if _, ok := h.zone.at("node", "A"); ok {
+			t.Fatalf("%s: node stays for good: %q", spelled, h.zone.writes)
+		}
+	}
+}
+
+// Guard 3: a type switch (CNAME -> A) that fails its create is retried at once.
+func TestACreateThatFailsInATypeSwitchIsTriedAgainAtOnce(t *testing.T) {
+	h := newHarness()
+	h.estate.serveAddresses("public", nodeIP, nodeV6)
+	h.zone.put("public.qits", "CNAME", 60, apigen.ExposurePublic, target)
+	h.zone.refusing("public.qits", "A", createAttempts-1)
+	h.pass(t)
+	equal(t, []string{
+		"delete public.qits CNAME",
+		"refused public.qits A",
+		"refused public.qits A",
+		"refused public.qits A",
+		"create public.qits A " + nodeIP,
+		"create public.qits AAAA " + nodeV6,
+	}, h.zone.writes)
+}
+
+// Guard 3: if every retry in a type switch's gap fails, it logs an ERROR and
+// the next pass creates it.
+func TestACreateThatKeepsFailingInATypeSwitchIsAnERRORAndRetriedByTheNextPass(t *testing.T) {
+	h := newHarness()
+	var logs strings.Builder
+	h.r.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	h.estate.serveAddresses("public", nodeIP)
+	h.zone.put("public.qits", "CNAME", 60, apigen.ExposurePublic, target)
+	h.zone.refusing("public.qits", "A", createAttempts)
+	h.pass(t)
+	refused := 0
+	for _, w := range h.zone.writes {
+		if w == "refused public.qits A" {
+			refused++
+		}
+	}
+	if refused != createAttempts || strings.Count(logs.String(), "level=ERROR") != 1 || !strings.Contains(logs.String(), "name=public.qits type=A") {
+		t.Fatalf("%d tries\n%s", refused, logs.String())
+	}
+	h.pass(t)
+	if _, ok := h.zone.at("public.qits", "A"); !ok {
+		t.Fatal(h.zone.writes)
+	}
+}
+
+// Guard 3: a failed delete for A leaves the CNAME intact for both A and AAAA.
+func TestAFailedDeleteLeavesTheCNAMEForBothAddresses(t *testing.T) {
+	h := newHarness()
+	h.estate.serveAddresses("public", nodeIP, nodeV6)
+	h.zone.put("public.qits", "CNAME", 60, apigen.ExposurePublic, target)
+	refused := false
+	h.zone.onDelete = func(name, _ string) error {
+		if name == "public.qits" && !refused {
+			refused = true
+			return errors.New("HTTP 503")
+		}
+		return nil
+	}
+	h.pass(t)
+	if _, ok := h.zone.at("public.qits", "CNAME"); !ok {
+		t.Fatal(h.zone.writes)
+	}
+}
+
+// Guard 3: an ending pass stops retrying and opens no new gap.
+func TestAnEndingPassStopsTryingAndOpensNoNewGap(t *testing.T) {
+	h := newHarness()
+	h.r.RetryPause = time.Hour
+	h.estate.serveAddresses("ci", nodeIP).serveAddresses("public", nodeIP)
+	h.zone.put("ci.qits", "CNAME", 60, apigen.ExposurePublic, target)
+	h.zone.put("public.qits", "CNAME", 60, apigen.ExposurePublic, target)
+	ctx, cancel := context.WithCancel(context.Background())
+	h.zone.onCreate = func(string, string) error { cancel(); return errors.New("HTTP 503") }
+	if err := h.r.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, []string{"delete ci.qits CNAME", "refused ci.qits A"}, h.zone.writes, "public.qits keeps its CNAME")
+}
+
 func TestAnApplicationTurningPublicSwitchesItsRecordInOnePass(t *testing.T) {
 	h := newHarness()
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
 	h.estate.serve("stt")
-	h.zone.put("node", "A", 60, apigen.ExposurePublic, nodeIP)
-	h.zone.put("@", "A", 60, apigen.ExposurePublic, nodeIP)
-	h.zone.put("qits", "CNAME", 60, apigen.ExposurePublic, target)
+	h.zone.put("public.box.nodes", "A", 60, apigen.ExposurePublic, nodeIP)
 	h.zone.put("stt.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.pass(t)
-	equal(t, []string{"delete stt.qits A", "create stt.qits CNAME " + target}, h.zone.writes)
+	equal(t, []string{"delete stt.qits A", "create stt.qits CNAME " + ingressHost + "."}, h.zone.writes)
 }
 
 func TestAnApplicationTurningPrivateSwitchesItsRecordInOnePass(t *testing.T) {
 	h := newHarness()
-	h.estate.node = []string{nodeIP}
 	h.estate.withdraw("qits-stt", "stt")
-	h.zone.put("node", "A", 60, apigen.ExposurePublic, nodeIP)
-	h.zone.put("@", "A", 60, apigen.ExposurePublic, nodeIP)
-	h.zone.put("qits", "CNAME", 60, apigen.ExposurePublic, target)
 	h.zone.put("stt.qits", "CNAME", 60, apigen.ExposurePublic, target)
 	h.pass(t)
 	equal(t, []string{"delete stt.qits CNAME", "create stt.qits A " + vip}, h.zone.writes)
@@ -443,7 +611,7 @@ func TestAnApplicationTurningPrivateSwitchesItsRecordInOnePass(t *testing.T) {
 
 func TestAnUnlabelledCNAMEAtAPublicNameIsSkipped(t *testing.T) {
 	h := newHarness()
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
 	h.estate.serve("status")
 	h.zone.put("status.qits", "CNAME", 300, apigen.Exposure{}, "statuspage.example.")
 	h.pass(t)
@@ -454,34 +622,34 @@ func TestAnUnlabelledCNAMEAtAPublicNameIsSkipped(t *testing.T) {
 	}
 }
 
-func TestWithoutANodeAddressNoPublicRecordIsWrittenOrDeleted(t *testing.T) {
-	h := newHarness()
-	h.estate.serve("ci").withdraw("qits-projects", "projects")
-	h.zone.put("ci.qits", "CNAME", 60, apigen.ExposurePublic, target)
-	h.zone.put("retired.qits", "CNAME", 60, apigen.ExposurePublic, target)
-	h.zone.put("qits", "A", 300, apigen.Exposure{}, nodeIP)
-	h.zone.put("*.qits", "A", 300, apigen.Exposure{}, nodeIP)
-	h.pass(t)
-	equal(t, []string{"create projects.qits A " + vip}, h.zone.writes)
-	if _, ok := h.zone.at("retired.qits", "CNAME"); !ok {
-		t.Fatal("deleted")
+// A person's address at a public name keeps the whole name theirs, whichever
+// family it is.
+func TestAnUnlabelledAddressAtAPublicNameKeepsTheOtherFamilyOutToo(t *testing.T) {
+	for _, hand := range [][2]string{{"A", "203.0.113.7"}, {"AAAA", "2001:db8::7"}} {
+		h := newHarness()
+		h.estate.serveAddresses("status", nodeIP, nodeV6)
+		h.zone.put("status.qits", hand[0], 300, apigen.Exposure{}, hand[1])
+		h.pass(t)
+		for _, w := range h.zone.writes {
+			if strings.Contains(w, "status.qits") {
+				t.Fatal(hand, w)
+			}
+		}
 	}
 }
 
 // A private name whose service VIP is not known yet is neither written nor
-// deleted; the public part runs.
+// deleted; the rest runs.
 func TestAPrivateNameWithoutAKnownVIPStays(t *testing.T) {
 	h := newHarness()
 	h.estate.vip = ""
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
 	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.zone.put("projects.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.pass(t)
 	equal(t, []string{
-		"create node A " + nodeIP,
-		"create ci.qits CNAME " + target,
-		"create qits CNAME " + target,
-		"create @ A " + nodeIP,
+		"create public.box.nodes A " + nodeIP,
+		"create ci.qits CNAME " + ingressHost + ".",
 	}, h.zone.writes)
 	if _, ok := h.zone.at("projects.qits", "A"); !ok {
 		t.Fatal("deleted")
@@ -491,24 +659,24 @@ func TestAPrivateNameWithoutAKnownVIPStays(t *testing.T) {
 func TestOwnedShadowsAreSwitchedOrDeleted(t *testing.T) {
 	h := newHarness()
 	h.zone.put("*", "A", 300, apigen.Exposure{}, nodeIP)
-	h.zone.put("@", "A", 60, apigen.ExposurePublic, nodeIP)
+	h.zone.put("public.box.nodes", "A", 60, apigen.ExposurePublic, nodeIP)
 	h.zone.put("projects.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.zone.put("qits", "A", 60, apigen.ExposurePrivate, nodeIP)
 	h.zone.put("*.qits", "A", 60, apigen.ExposurePrivate, nodeIP)
 	h.zone.put("acme", "A", 60, apigen.ExposurePrivate, nodeIP)
 	h.zone.put("*.acme", "A", 60, apigen.ExposurePrivate, nodeIP)
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
 	h.estate.projects = []string{"qits", "acme"}
 	h.estate.serve("ci").withdraw("qits-projects", "projects")
 	h.pass(t)
 	// The door switches A -> CNAME back to back; the wildcard shadows go last.
 	w := h.zone.writes
 	i := slices.Index(w, "delete qits A")
-	if i < 0 || w[i+1] != "create qits CNAME "+target {
+	if i < 0 || w[i+1] != "create qits CNAME "+ingressHost+"." {
 		t.Fatal(w)
 	}
 	i = slices.Index(w, "delete acme A")
-	if i < 0 || w[i+1] != "create acme CNAME "+target {
+	if i < 0 || w[i+1] != "create acme CNAME "+ingressHost+"." {
 		t.Fatal(w)
 	}
 	last := slices.Sorted(slices.Values(w[len(w)-2:]))
@@ -521,55 +689,16 @@ func TestOwnedShadowsAreSwitchedOrDeleted(t *testing.T) {
 	}
 }
 
-func TestWithoutANodeAddressOwnedShadowsStay(t *testing.T) {
-	h := newHarness()
-	h.zone.put("projects.qits", "A", 60, apigen.ExposurePrivate, vip)
-	h.zone.put("qits", "A", 60, apigen.ExposurePrivate, nodeIP)
-	h.zone.put("*.qits", "A", 60, apigen.ExposurePrivate, nodeIP)
-	h.estate.withdraw("qits-projects", "projects")
-	h.pass(t)
-	equal(t, nil, h.zone.writes, "they may still be what answers below them")
-}
-
 func TestAHandMadeApexIsLeftAlone(t *testing.T) {
 	h := newHarness()
 	h.zone.put("@", "A", 300, apigen.Exposure{}, "203.0.113.7")
-	h.estate.node = []string{nodeIP}
 	h.pass(t)
-	for _, w := range h.zone.writes {
-		if strings.Contains(w, " @ ") {
-			t.Fatal(w)
-		}
+	if len(h.zone.writes) != 0 {
+		t.Fatal(h.zone.writes)
 	}
 	if r, _ := h.zone.at("@", "A"); r.Owned() || r.Values[0] != "203.0.113.7" {
 		t.Fatal(r)
 	}
-}
-
-// The edge adopted a hand-made apex whose value was the node's (qits-2292);
-// that migration is finished and not ported, so the hand-made A is skipped
-// and the AAAA beside it still created.
-func TestAnIPv6NodeAddressAddsAnAAAABesideTheHandMadeApexA(t *testing.T) {
-	h := newHarness()
-	h.zone.put("@", "A", 60, apigen.Exposure{}, nodeIP)
-	h.estate.node = []string{nodeIP, "2a01:4f8:c17:1::1"}
-	h.pass(t)
-	if slices.Contains(h.zone.writes, "label @ A public") {
-		t.Fatal("adopted", h.zone.writes)
-	}
-	for _, want := range []string{"create @ AAAA 2a01:4f8:c17:1::1", "create node AAAA 2a01:4f8:c17:1::1"} {
-		if !slices.Contains(h.zone.writes, want) {
-			t.Fatal(want, h.zone.writes)
-		}
-	}
-}
-
-func TestTheNodeAddressIsReadAsLiteralsOnly(t *testing.T) {
-	var invalid []string
-	got := NodeAddresses([]string{" 46.224.171.33", "2A01:4f8:c17:1::1", "node.example.com", "", "46.224.171.33"},
-		func(v string) { invalid = append(invalid, v) })
-	equal(t, []string{nodeIP, "2a01:4f8:c17:1::1"}, got)
-	equal(t, []string{"node.example.com"}, invalid)
 }
 
 // ---- qits-3256: shadow mode, the service target and public names ----
@@ -578,11 +707,9 @@ func TestShadowModeWritesNothingAndReportsTheDiff(t *testing.T) {
 	h := newHarness()
 	h.r.Write = false
 	h.r.Lock = func(context.Context) (func(), bool, error) { t.Fatal("shadow takes no lock"); return nil, false, nil }
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
 	h.estate.serve("stt")
-	h.zone.put("node", "A", 300, apigen.ExposurePublic, nodeIP)
-	h.zone.put("@", "A", 60, apigen.ExposurePublic, nodeIP)
-	h.zone.put("qits", "CNAME", 60, apigen.ExposurePublic, target)
+	h.zone.put("public.box.nodes", "A", 300, apigen.ExposurePublic, nodeIP)
 	h.zone.put("stt.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.zone.put("retired.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.pass(t)
@@ -591,7 +718,7 @@ func TestShadowModeWritesNothingAndReportsTheDiff(t *testing.T) {
 	if rep.Mode != "shadow" || len(rep.Create) != 1 || rep.Create[0].Name != "stt.qits" || rep.Create[0].Type != "CNAME" {
 		t.Fatalf("%+v", rep)
 	}
-	if len(rep.Set) != 1 || rep.Set[0].Name != "node" {
+	if len(rep.Set) != 1 || rep.Set[0].Name != "public.box.nodes" {
 		t.Fatalf("set %+v", rep.Set)
 	}
 	var deleted []string
@@ -611,19 +738,15 @@ func TestAPrivateNameIsTheVIPAndWaitsWhileItIsUnknown(t *testing.T) {
 	equal(t, []string{"create mirror.qits A 10.231.0.7"}, h.zone.writes, "ci's VIP is unknown: its record is neither moved nor deleted")
 }
 
-// The live case of 2026-12-07: the edge holds public.qits as a private A,
-// qits-dns wants the public CNAME. In shadow every log line says nothing was
-// written.
+// A type switch in shadow: every log line says nothing was written.
 func TestShadowNeverLogsAsIfItHadWritten(t *testing.T) {
 	h := newHarness()
 	var logs strings.Builder
 	h.r.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	h.r.Write = false
-	h.estate.node = []string{nodeIP}
+	h.estate.ingress = []string{nodeIP}
 	h.estate.serve("public")
-	h.zone.put("node", "A", 60, apigen.ExposurePublic, nodeIP)
-	h.zone.put("@", "A", 60, apigen.ExposurePublic, nodeIP)
-	h.zone.put("qits", "CNAME", 60, apigen.ExposurePublic, target)
+	h.zone.put("public.box.nodes", "A", 60, apigen.ExposurePublic, nodeIP)
 	h.zone.put("public.qits", "A", 60, apigen.ExposurePrivate, vip)
 	h.pass(t)
 	equal(t, nil, h.zone.writes, "shadow never writes")
@@ -642,8 +765,8 @@ func TestShadowNeverLogsAsIfItHadWritten(t *testing.T) {
 	}
 }
 
-// Two writers: the edge puts back what qits-dns changed. The second pass
-// repeats the change, and says another process writes the zone.
+// Two writers: the other writer puts back what qits-dns changed. The second
+// pass repeats the change, and says another process writes the zone.
 func TestAChangePutBackBetweenTwoWritePassesIsAWARN(t *testing.T) {
 	h := newHarness()
 	var logs strings.Builder
@@ -661,41 +784,24 @@ func TestAChangePutBackBetweenTwoWritePassesIsAWARN(t *testing.T) {
 	}
 }
 
-// Before the projection has read to the head of the log only the node and the
-// apex are written, whatever the lists say, and nothing is deleted.
-func TestTheSeedPassWritesOnlyTheNodeAndTheApex(t *testing.T) {
-	h := newHarness()
-	h.estate.authoritative = false
-	h.estate.node = []string{nodeIP}
-	h.estate.serve("ci").withdraw("qits-projects", "projects")
-	h.zone.put("retired.qits", "CNAME", 60, apigen.ExposurePublic, target)
-	h.zone.put("registry.qits", "CNAME", 60, apigen.ExposurePublic, target)
-	h.pass(t)
-	equal(t, []string{"create node A " + nodeIP, "create @ A " + nodeIP}, h.zone.writes)
-	h.zone.writes = nil
-	h.pass(t)
-	equal(t, nil, h.zone.writes, "a seeded zone is left alone")
-}
-
 // The cold bootstrap: it wrote records with this service's label before any
 // source gave their names, and the first valid list lacks most of them. They
 // stay until a source gives them, which then owns them.
 func TestOnlyANameThatASourceGaveIsRemoved(t *testing.T) {
 	h := newHarness()
-	h.estate.node = []string{nodeIP}
-	h.estate.projects = nil
 	h.zone.put("registry.qits", "CNAME", 60, apigen.ExposurePublic, target)
 	h.zone.put("idp.qits", "A", 60, apigen.ExposurePrivate, "10.231.0.2")
 	h.zone.put("events.qits", "A", 60, apigen.ExposurePrivate, "10.231.0.3")
 	h.zone.put("_acme-challenge.qits", "TXT", 300, apigen.Exposure{}, `"digest"`)
 	h.zone.put("node", "A", 60, apigen.ExposurePublic, nodeIP)
-	h.zone.put("node", "AAAA", 60, apigen.ExposurePublic, "2a01:4f8:c17:1::1")
 	h.zone.put("@", "A", 60, apigen.ExposurePublic, nodeIP)
 
 	h.estate.withdraw("qits-events", "events")
 	h.estate.given = map[string]bool{"events.qits": true}
 	h.pass(t)
-	equal(t, []string{"set events.qits A " + vip, "delete node AAAA"}, h.zone.writes, "the node's own record has a stated origin")
+	// registry.qits still points at node.wohlben.eu., so node stays (Guard 2),
+	// while @ has no CNAME pointing at it and is deleted.
+	equal(t, []string{"set events.qits A " + vip, "delete @ A"}, h.zone.writes)
 	var kept []string
 	for _, k := range h.r.Last().Kept {
 		kept = append(kept, k.Name+" "+k.Type)
@@ -707,13 +813,15 @@ func TestOnlyANameThatASourceGaveIsRemoved(t *testing.T) {
 	h.estate.withdraw("qits-artifacts", "registry")
 	h.estate.given["registry.qits"] = true
 	h.pass(t)
+	// registry.qits switches CNAME -> A; node stays for this pass (Guard 2).
 	equal(t, []string{"delete registry.qits CNAME", "create registry.qits A " + vip}, h.zone.writes)
 
-	// And gone again: what a source gave, its list can take away.
+	// Next pass: no CNAME points at node any more, so node is deleted; and
+	// when the source drops events and registry, they are deleted too.
 	h.zone.writes = nil
 	h.estate.names = nil
 	h.pass(t)
-	equal(t, []string{"delete events.qits A", "delete registry.qits A"}, h.zone.writes)
+	equal(t, []string{"delete events.qits A", "delete node A", "delete registry.qits A"}, h.zone.writes)
 	if _, ok := h.zone.at("idp.qits", "A"); !ok {
 		t.Fatal("a name that no source ever gave was deleted")
 	}
@@ -722,24 +830,14 @@ func TestOnlyANameThatASourceGaveIsRemoved(t *testing.T) {
 	}
 }
 
-// Without a node address a name that leads to the node stays, whatever label
-// its record has.
-func TestANameThatLeadsToTheNodeWaitsForItsAddress(t *testing.T) {
-	h := newHarness()
-	h.estate.names = []records.SourceName{{Name: "vpn", Exposure: apigen.ExposurePrivate.String(), CNAME: "node.wohlben.eu"}}
-	h.zone.put("vpn.qits", "CNAME", 60, apigen.ExposurePrivate, target)
-	h.pass(t)
-	equal(t, nil, h.zone.writes)
-}
-
 func TestThePlanOfTheTargetsASourceStates(t *testing.T) {
 	name := func(n string, exposure apigen.Exposure) records.SourceName {
 		return records.SourceName{Name: n, Exposure: exposure.String()}
 	}
 	both, out, gone, loop, public := name("both", apigen.ExposurePrivate), name("out", apigen.ExposurePublic), name("gone", apigen.ExposurePublic), name("loop", apigen.ExposurePrivate), name("public", apigen.ExposurePublic)
-	both.Addresses, out.CNAME, gone.CNAME, loop.CNAME, public.CNAME = []string{"10.0.0.1", "fd00::1"}, "www.example.org", "gone.example.org", "loop.acme.wohlben.eu", "node.wohlben.eu"
+	both.Addresses, out.CNAME, gone.CNAME, loop.CNAME, public.CNAME = []string{"10.0.0.1", "fd00::1"}, "www.example.org", "gone.example.org", "loop.acme.wohlben.eu", "both.acme.wohlben.eu"
 	model, _ := records.FromSources("wohlben.eu", "dev", []records.ProjectSources{{Project: "acme", Lists: []records.SourceList{{Names: []records.SourceName{both, out, gone, loop, public}}}}})
-	p := MakePlan(model, Inputs{Node: []string{"192.0.2.1"}, VIP: func(string) (string, bool) { return "", false },
+	p := MakePlan(model, Inputs{VIP: func(string) (string, bool) { return "", false },
 		Host: func(n string) ([]netip.Addr, bool) {
 			if n == "www.example.org" {
 				return []netip.Addr{netip.MustParseAddr("192.0.2.9")}, true
@@ -750,8 +848,8 @@ func TestThePlanOfTheTargetsASourceStates(t *testing.T) {
 	for _, w := range p.Wants() {
 		got = append(got, w.Name+" "+w.Type+" "+strings.Join(w.Values, ",")+" "+w.Exposure.String())
 	}
-	want := []string{"node A 192.0.2.1 public", "both.acme A 10.0.0.1 private", "both.acme AAAA fd00::1 private",
-		"public.acme CNAME node.wohlben.eu. public", "out.acme CNAME www.example.org. public", "@ A 192.0.2.1 public"}
+	want := []string{"both.acme A 10.0.0.1 private", "both.acme AAAA fd00::1 private",
+		"out.acme CNAME www.example.org. public", "public.acme CNAME both.acme.wohlben.eu. public"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
 	}
